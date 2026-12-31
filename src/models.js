@@ -1,6 +1,6 @@
 // Flower gallery: procedural, deterministic glyph sculptures.
 // - rose: the original Nylander-based rose (see roseGeometry.js)
-// - lily, sunflower, tulip: built from shared petal / leaf / stem generators
+// - lily, sunflower, tulip, peony, daisy, poppy: built from shared petal / leaf / stem generators
 //
 // Part codes are shared with the renderer shader thresholds:
 //   < 0.2 petals | < 0.5 center/accent | < 0.85 stem | < 1.8 leaves
@@ -12,7 +12,7 @@ import {
   stemCenter,
 } from './roseGeometry.js';
 import { TAU, clamp, lerp, smoothstep, mulberry32, pickGlyph } from './math.js';
-import { createGeometryBuilder, normalFrom4 } from './geometry.js';
+import { createGeometryBuilder, normalFrom4, rimEdge } from './geometry.js';
 
 export { DESKTOP_GLYPHS };
 
@@ -61,6 +61,27 @@ export const PALETTES = {
     stem: [[0.003, 0.030, 0.012], [0.020, 0.34, 0.12], [0.16, 0.80, 0.30], [0.50, 0.95, 0.55]],
     leaf: [[0.003, 0.030, 0.012], [0.020, 0.34, 0.12], [0.16, 0.80, 0.30], [0.50, 0.95, 0.55]],
     spark: [1.0, 0.64, 0.70],
+  },
+  peony: {
+    petal: [[0.040, 0.002, 0.014], [0.30, 0.006, 0.070], [0.98, 0.06, 0.22], [1.00, 0.50, 0.64]],
+    accent: [[0.060, 0.040, 0.004], [0.42, 0.26, 0.02], [1.00, 0.72, 0.12], [1.00, 0.92, 0.55]],
+    stem: [[0.004, 0.030, 0.012], [0.020, 0.34, 0.12], [0.16, 0.82, 0.32], [0.50, 0.95, 0.58]],
+    leaf: [[0.003, 0.028, 0.010], [0.016, 0.30, 0.10], [0.13, 0.74, 0.28], [0.46, 0.93, 0.54]],
+    spark: [1.0, 0.62, 0.74],
+  },
+  daisy: {
+    petal: [[0.055, 0.055, 0.065], [0.40, 0.40, 0.44], [0.95, 0.94, 0.96], [1.00, 0.99, 0.94]],
+    accent: [[0.060, 0.035, 0.004], [0.42, 0.22, 0.008], [0.95, 0.45, 0.015], [1.00, 0.72, 0.22]],
+    stem: [[0.003, 0.030, 0.012], [0.020, 0.34, 0.12], [0.18, 0.80, 0.30], [0.52, 0.95, 0.56]],
+    leaf: [[0.003, 0.030, 0.012], [0.020, 0.34, 0.12], [0.18, 0.80, 0.30], [0.52, 0.95, 0.56]],
+    spark: [1.0, 0.94, 0.72],
+  },
+  poppy: {
+    petal: [[0.060, 0.002, 0.003], [0.42, 0.010, 0.006], [1.00, 0.045, 0.016], [1.00, 0.27, 0.10]],
+    accent: [[0.008, 0.006, 0.003], [0.07, 0.045, 0.01], [0.34, 0.22, 0.03], [0.85, 0.6, 0.16]],
+    stem: [[0.004, 0.026, 0.012], [0.030, 0.26, 0.11], [0.16, 0.58, 0.22], [0.42, 0.84, 0.42]],
+    leaf: [[0.004, 0.026, 0.010], [0.030, 0.26, 0.10], [0.15, 0.58, 0.20], [0.40, 0.84, 0.40]],
+    spark: [1.00, 0.50, 0.24],
   },
 };
 
@@ -120,6 +141,61 @@ const TULIP = {
   floatY: 0.2,
 };
 
+const PEONY = {
+  id: 'peony',
+  seed: 8400,
+  closed: { baseY: -0.02, height: 1.18, radius: 0.33, wrap: 0.74 },
+  whorls: [
+    { petals: 5, offset: 0.0, phi0: 0.98, phi1: 1.46, L: 1.02, W: 0.58, uPow: 0.72, wPow: 0.62, taper: 0.05, cup: 0.60, curl: 0.32, ruffle: 0.65, ruffleFreq: 3.0, r0: 0.045, y0: -0.06, budRadius: 0.33, wrap: 0.78, delay: 0.04, delayU: 0.22, size: 9.0, weight: 0.24 },
+    { petals: 6, offset: 0.55, phi0: 0.78, phi1: 1.28, L: 1.04, W: 0.56, uPow: 0.74, wPow: 0.64, taper: 0.05, cup: 0.64, curl: 0.30, ruffle: 0.7, ruffleFreq: 3.4, r0: 0.04, y0: 0.0, budRadius: 0.29, wrap: 0.74, delay: 0.14, delayU: 0.22, size: 8.8, weight: 0.22 },
+    { petals: 7, offset: 0.2, phi0: 0.55, phi1: 1.12, L: 0.98, W: 0.52, uPow: 0.76, wPow: 0.66, taper: 0.05, cup: 0.66, curl: 0.28, ruffle: 0.75, ruffleFreq: 3.8, r0: 0.035, y0: 0.05, budRadius: 0.25, wrap: 0.7, delay: 0.24, delayU: 0.22, size: 8.6, weight: 0.20 },
+    { petals: 6, offset: 0.75, phi0: 0.36, phi1: 0.98, L: 0.88, W: 0.46, uPow: 0.78, wPow: 0.68, taper: 0.04, cup: 0.68, curl: 0.26, ruffle: 0.75, ruffleFreq: 4.2, r0: 0.03, y0: 0.1, budRadius: 0.21, wrap: 0.66, delay: 0.34, delayU: 0.22, size: 8.4, weight: 0.18 },
+    { petals: 5, offset: 0.4, phi0: 0.2, phi1: 0.82, L: 0.74, W: 0.40, uPow: 0.8, wPow: 0.7, taper: 0.04, cup: 0.70, curl: 0.24, ruffle: 0.7, ruffleFreq: 4.6, r0: 0.025, y0: 0.15, budRadius: 0.17, wrap: 0.6, delay: 0.44, delayU: 0.22, size: 8.2, weight: 0.16 },
+  ],
+  accent: { kind: 'stamens', count: 1400, filaments: 9, length: 0.26, y: 0.02 },
+  stem: { count: 4600, base: 0.042, top: 0.028 },
+  leaves: [
+    { y: -2.68, angle: 0.36, L: 0.98, W: 0.54, beta: 0.38, drop: 0.56, cup: 0.34, bend: 0.06, wave: 0.025, phase: 0.7, betaClosed: 0.94, closedL: 0.62, closedW: 0.76, uPow: 0.86, wPow: 0.56, ser: 0.07, serFreq: 7, count: 950, delayBase: 0.10, size: 8.6 },
+    { y: -2.16, angle: Math.PI - 0.24, L: 0.88, W: 0.48, beta: 0.42, drop: 0.58, cup: 0.34, bend: -0.05, wave: 0.025, phase: 2.4, betaClosed: 0.98, closedL: 0.6, closedW: 0.76, uPow: 0.86, wPow: 0.56, ser: 0.065, serFreq: 7, count: 820, delayBase: 0.12, size: 8.4 },
+    { y: -3.16, angle: 1.18, L: 0.8, W: 0.44, beta: 0.48, drop: 0.52, cup: 0.32, bend: 0.04, wave: 0.024, phase: 4.1, betaClosed: 1.02, closedL: 0.58, closedW: 0.78, uPow: 0.86, wPow: 0.58, ser: 0.06, serFreq: 6, count: 680, delayBase: 0.08, size: 8.2 },
+  ],
+  floatY: 0.22,
+};
+
+const DAISY = {
+  id: 'daisy',
+  seed: 9100,
+  closed: { baseY: -0.02, height: 0.86, radius: 0.23, wrap: 0.82 },
+  whorls: [
+    { petals: 21, offset: 0.0, phi0: 1.34, phi1: 1.72, L: 0.80, W: 0.125, uPow: 0.60, wPow: 0.92, taper: 0.04, cup: 0.20, curl: 0.06, r0: 0.125, y0: -0.02, budRadius: 0.25, wrap: 0.16, delay: 0.04, delayU: 0.20, size: 8.4, weight: 0.56 },
+    { petals: 17, offset: Math.PI / 17, phi0: 1.20, phi1: 1.56, L: 0.64, W: 0.115, uPow: 0.62, wPow: 0.92, taper: 0.04, cup: 0.22, curl: 0.05, r0: 0.105, y0: -0.01, budRadius: 0.21, wrap: 0.16, delay: 0.22, delayU: 0.22, size: 8.2, weight: 0.44 },
+  ],
+  accent: { kind: 'disc', count: 4400, radius: 0.35, y: 0.03, dome: 0.2 },
+  stem: { count: 4200, base: 0.034, top: 0.022 },
+  leaves: [
+    { y: -2.45, angle: Math.PI - 0.25, L: 0.92, W: 0.40, beta: 0.48, drop: 0.55, cup: 0.4, bend: 0.06, wave: 0.02, phase: 1.0, betaClosed: 1.04, closedL: 0.64, closedW: 0.76, uPow: 0.86, wPow: 0.62, ser: 0.08, serFreq: 8, count: 1500, delayBase: 0.10, size: 8.4 },
+    { y: -1.72, angle: 0.25, L: 0.82, W: 0.36, beta: 0.52, drop: 0.58, cup: 0.4, bend: -0.06, wave: 0.02, phase: 3.1, betaClosed: 1.08, closedL: 0.64, closedW: 0.76, uPow: 0.86, wPow: 0.62, ser: 0.08, serFreq: 8, count: 1350, delayBase: 0.13, size: 8.2 },
+  ],
+  floatY: 0.18,
+};
+
+const POPPY = {
+  id: 'poppy',
+  seed: 10200,
+  closed: { baseY: -0.02, height: 1.08, radius: 0.27, wrap: 0.78 },
+  whorls: [
+    { petals: 2, offset: 0.0, phi0: 1.02, phi1: 1.66, L: 1.14, W: 0.80, uPow: 0.72, wPow: 0.55, taper: 0.02, cup: 0.52, curl: 0.28, ruffle: 0.85, ruffleFreq: 4.0, r0: 0.05, y0: -0.05, budRadius: 0.27, wrap: 0.86, delay: 0.05, delayU: 0.22, size: 9.1, weight: 0.56 },
+    { petals: 2, offset: Math.PI / 2, phi0: 0.82, phi1: 1.42, L: 1.00, W: 0.72, uPow: 0.74, wPow: 0.57, taper: 0.02, cup: 0.55, curl: 0.26, ruffle: 0.85, ruffleFreq: 4.4, r0: 0.045, y0: -0.04, budRadius: 0.23, wrap: 0.8, delay: 0.24, delayU: 0.24, size: 8.9, weight: 0.44 },
+  ],
+  accent: { kind: 'stamens', count: 1300, filaments: 16, length: 0.26, y: 0.02 },
+  stem: { count: 4600, base: 0.032, top: 0.020 },
+  leaves: [
+    { y: -2.72, angle: 0.5, L: 1.22, W: 0.46, beta: 0.62, drop: 0.42, cup: 0.36, bend: 0.12, wave: 0.03, phase: 0.8, betaClosed: 1.1, closedL: 0.7, closedW: 0.78, uPow: 0.88, wPow: 0.68, ser: 0.14, serFreq: 6, count: 1600, delayBase: 0.10, size: 8.4 },
+    { y: -3.1, angle: Math.PI - 0.4, L: 1.12, W: 0.42, beta: 0.68, drop: 0.4, cup: 0.36, bend: -0.1, wave: 0.03, phase: 2.8, betaClosed: 1.14, closedL: 0.7, closedW: 0.78, uPow: 0.88, wPow: 0.68, ser: 0.14, serFreq: 6, count: 1450, delayBase: 0.12, size: 8.2 },
+  ],
+  floatY: 0.2,
+};
+
 // ---------------------------------------------------------------------------
 // Surfaces
 // ---------------------------------------------------------------------------
@@ -147,12 +223,22 @@ function petalOpenPoint(p, theta, u, v) {
   const cup =
     (p.cup ?? 0.3) * p.W * v * v * w +
     (p.curl ?? 0) * p.L * Math.pow(u, 2.4) * 0.25 * (1 - v * v);
-  const rr = r + nr * cup;
-  const yy = y + ny * cup;
+  let ruffleLat = 0;
+  let ruffleCup = 0;
+  if (p.ruffle) {
+    // Ruffled petals (peony, poppy): the outer edge ripples in waves instead
+    // of opening as a smooth sheet. Unused presets stay bit-identical.
+    const freq = p.ruffleFreq ?? 3.5;
+    const edge = Math.pow(Math.max(0, u), 1.3);
+    ruffleLat = p.ruffle * p.W * 0.16 * Math.sin(u * 11.0 + theta * 3.0 + v * 2.0) * Math.pow(Math.abs(v), 1.4) * edge;
+    ruffleCup = p.ruffle * p.W * 0.16 * Math.sin(v * freq * Math.PI + u * 5.0 + theta * 2.0) * edge * (0.35 + 0.65 * Math.abs(v));
+  }
+  const rr = r + nr * (cup + ruffleCup);
+  const yy = y + ny * (cup + ruffleCup);
   const cx = Math.cos(theta);
   const cz = Math.sin(theta);
   const r0 = p.r0 ?? 0.02;
-  return [r0 * cx + cx * rr - cz * lat, p.y0 + yy, r0 * cz + cz * rr + cx * lat];
+  return [r0 * cx + cx * rr - cz * (lat + ruffleLat), p.y0 + yy, r0 * cz + cz * rr + cx * (lat + ruffleLat)];
 }
 
 function budPoint(cfg, theta, u, v) {
@@ -295,7 +381,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
       const seed = r();
       const delay = clamp((whorl.delay ?? 0.06) + (whorl.delayU ?? 0.26) * u + (soft ? 0.06 * (r() - 0.5) : 0), 0, 1);
       const size = (whorl.size ?? 8.8) + 2.2 * seed + 0.35 * Math.sin(u * 9 + theta * 2);
-      push(pc, po, nc, no, nextGlyph(r), seed, whorl.part ?? PART.PETAL, size, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, whorl.part ?? PART.PETAL, size, delay, growFor(pc, seed), rimEdge(u, v));
       n++;
     };
     while (n < count && guard < count * 70) {
@@ -333,7 +419,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
         const n = [(Math.cos(ang) * fr * 0.5) / nl, 1 / nl, (Math.sin(ang) * fr * 0.5) / nl];
         const seed = r();
         const delay = clamp(0.04 + 0.10 * fr + 0.05 * j1, 0, 1);
-        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.4 + 1.8 * seed, delay, growFor(closed, seed));
+        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.4 + 1.8 * seed, delay, growFor(closed, seed), smoothstep(0.72, 1.0, fr));
       }
     } else if (acc.kind === 'stamens') {
       const K = acc.filaments ?? 6;
@@ -358,7 +444,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
         const n = [dx / nl, 0.6 / nl, dz / nl];
         const seed = r();
         const delay = clamp(0.02 + 0.16 * r(), 0, 1);
-        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.2 + 2.0 * seed, delay, growFor(closed, seed));
+        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.2 + 2.0 * seed, delay, growFor(closed, seed), tip ? 1.0 : 0.1);
       }
     } else {
       // 'glow': warm throat of a cup flower
@@ -371,7 +457,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
         const n = [(Math.cos(ang) * rr * 2) / nl, 1 / nl, (Math.sin(ang) * rr * 2) / nl];
         const seed = r();
         const delay = clamp(0.02 + 0.12 * r(), 0, 1);
-        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.2 + 1.9 * seed, delay, growFor(closed, seed));
+        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.2 + 1.9 * seed, delay, growFor(closed, seed), 0.15);
       }
     }
   }
@@ -407,7 +493,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
       const nc = leafNormal(spec, false, u, v);
       const seed = r();
       const delay = clamp((spec.delayBase ?? 0.10) + 0.16 * u + delayJitter, 0, 1);
-      push(pc, po, nc, no, nextGlyph(r), seed, PART.LEAF, (spec.size ?? 8.6) + 2.1 * seed, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, PART.LEAF, (spec.size ?? 8.6) + 2.1 * seed, delay, growFor(pc, seed), rimEdge(u, v));
     };
     let n = 0;
     let tries = 0;
@@ -487,6 +573,9 @@ const ICONS = {
   lily: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.1 6 6.1-2.9-2.9 6 4.2 2.3-6.4 1 2 5.9-5.2-3.9-5.2 3.9 2-5.9L2.5 14.2 6.7 12 3.8 6z" fill="currentColor"/></svg>',
   sunflower: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2.8v3.2M12 18v3.2M2.8 12H6M18 12h3.2M5.5 5.5l2.3 2.3M16.2 16.2l2.3 2.3M18.5 5.5l-2.3 2.3M7.8 16.2l-2.3 2.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>',
   tulip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.2 5c1.3 1.2 2.3 1.5 2.9 1.1.6-.9 1.6-1.7 2.9-1.7s2.3.8 2.9 1.7c.6.4 1.6.1 2.9-1.1.4 3.4.2 6.4-1 8.5-1 1.8-2.7 2.8-4.8 2.8s-3.8-1-4.8-2.8c-1.2-2.1-1.4-5.1-1-8.5z" fill="currentColor"/><path d="M12 17.4V21M12 19.8c-1.2-1.3-2.2-1.9-3.4-2.1M12 19.8c1.2-1.3 2.2-1.9 3.4-2.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  peony: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2c1.7 0 3.1 1.1 3.7 2.4 1.4-.5 3 .2 3.7 1.6.8 1.5.3 3.2-.8 4.2 1 .9 1.3 2.5.5 3.7-.9 1.3-2.6 1.5-3.9 1-1 1.2-2.9 1.4-4.2.4-1.3.8-3 .4-3.8-1-.7-1.2-.5-2.7.5-3.6-1.1-1-1.5-2.7-.7-4.2.8-1.4 2.3-2.1 3.7-1.6.6-1.3 1.9-2.4 3.3-2.9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.5 10.9c.8 1.3 1.6 1.9 2.5 1.9s1.7-.6 2.5-1.9M12 12.8v2.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  daisy: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2.6v4.2M12 17.2v4.2M2.6 12h4.2M17.2 12h4.2M5.4 5.4l3 3M15.6 15.6l3 3M18.6 5.4l-3 3M8.4 15.6l-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  poppy: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11.2c-1.5-3.6-5.6-5.6-8-3.4-2 1.9-.7 6 3 7.6-2.2 2.4-1.3 5.6 1.8 6 2.2.3 2.9-1.6 3.2-3.3.3 1.7 1 3.6 3.2 3.3 3.1-.4 4-3.6 1.8-6 3.7-1.6 5-5.7 3-7.6-2.4-2.2-6.5-.2-8 3.4z" fill="currentColor"/><circle cx="12" cy="11.4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
 };
 
 export const FLOWERS = [
@@ -530,6 +619,36 @@ export const FLOWERS = [
     render: { brightness: 0.64, bloomStrength: 0.24, exposure: 1.2 },
     theme: { pink: '#ff5c7a', hot: '#ff2e55', pale: '#ffc4cc', a1: '#ff6e8a', a2: '#e62a55', a3: '#b3173d', glow: 'rgba(255,46,85,.45)', glowSoft: 'rgba(255,46,85,.18)', onAccent: '#ffffff' },
   },
+  {
+    id: 'peony',
+    name: 'Peonía',
+    kicker: 'peonía',
+    icon: ICONS.peony,
+    palette: PALETTES.peony,
+    view: { targetY: -1.62, zoom: 0.9 },
+    render: { brightness: 0.46, bloomStrength: 0.24, exposure: 1.2 },
+    theme: { pink: '#ff6f9f', hot: '#ff3d7a', pale: '#ffd0dd', a1: '#ff7aa5', a2: '#e83a70', a3: '#b52355', glow: 'rgba(255,61,122,.44)', glowSoft: 'rgba(255,61,122,.18)', onAccent: '#ffffff' },
+  },
+  {
+    id: 'daisy',
+    name: 'Margarita',
+    kicker: 'margarita',
+    icon: ICONS.daisy,
+    palette: PALETTES.daisy,
+    view: { targetY: -1.7, zoom: 0.95 },
+    render: { brightness: 0.48, bloomStrength: 0.22, exposure: 1.2 },
+    theme: { pink: '#ffd166', hot: '#ffbe3d', pale: '#fff0c2', a1: '#ffd978', a2: '#f0a71e', a3: '#c07c00', glow: 'rgba(255,190,61,.4)', glowSoft: 'rgba(255,190,61,.16)', onAccent: '#1d1500' },
+  },
+  {
+    id: 'poppy',
+    name: 'Amapola',
+    kicker: 'amapola',
+    icon: ICONS.poppy,
+    palette: PALETTES.poppy,
+    view: { targetY: -1.58, zoom: 0.93 },
+    render: { brightness: 0.56, bloomStrength: 0.24, exposure: 1.2 },
+    theme: { pink: '#ff5a3c', hot: '#ff3b1f', pale: '#ffc9b8', a1: '#ff6d4d', a2: '#e33617', a3: '#b0220b', glow: 'rgba(255,59,31,.45)', glowSoft: 'rgba(255,59,31,.18)', onAccent: '#ffffff' },
+  },
 ];
 
 export const DEFAULT_FLOWER_ID = FLOWERS[0].id;
@@ -543,6 +662,12 @@ export function buildFlowerGeometry(id, options = {}) {
       return buildPreset(SUNFLOWER, opts);
     case 'tulip':
       return buildPreset(TULIP, opts);
+    case 'peony':
+      return buildPreset(PEONY, opts);
+    case 'daisy':
+      return buildPreset(DAISY, opts);
+    case 'poppy':
+      return buildPreset(POPPY, opts);
     case 'rose':
     default:
       return buildRoseGeometry({

@@ -1,4 +1,4 @@
-// Procedural geometry for the Digital Rose.
+// Procedural geometry for the Digital Garden rose.
 // Everything here is deterministic: same seed, same 59,338 glyphs.
 //
 // The open bloom is sampled from Paul Nylander's parametric "Rose" surface
@@ -7,7 +7,7 @@
 // paired with a closed spiral bud so every glyph can morph between both.
 
 import { TAU, clamp, lerp, smoothstep, mulberry32, pickGlyph } from './math.js';
-import { createGeometryBuilder, normalFrom4 } from './geometry.js';
+import { createGeometryBuilder, normalFrom4, rimEdge } from './geometry.js';
 
 export const DESKTOP_GLYPHS = 59338;
 
@@ -340,7 +340,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
     delay = clamp(delay * 1.02, 0, 1);
     const size = 8.8 + 2.4 * seed + 0.3 * Math.sin(u * 8.0 + th * 1.7);
 
-    push(pc, po, nc, no, glyph, seed, PART.PETAL, size, delay, growFor(pc, seed));
+    push(pc, po, nc, no, glyph, seed, PART.PETAL, size, delay, growFor(pc, seed), smoothstep(0.76, 1.0, u));
     placed++;
   }
   // If rejection ever falls short, pad with area-heavy centre samples so the
@@ -362,6 +362,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
       8.8 + 2.4 * seed,
       clamp(Math.pow(thNorm, 1.05), 0, 1),
       growFor(pc, seed),
+      smoothstep(0.76, 1.0, u),
     );
     placed++;
   }
@@ -404,7 +405,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
       const nc = leafNormal(spec, false, u, v);
       const seed = r();
       const delay = clamp(0.12 + 0.16 * u + 0.08 * r(), 0, 1);
-      push(pc, po, nc, no, nextGlyph(r), seed, PART.LEAF, 8.6 + 2.1 * seed, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, PART.LEAF, 8.6 + 2.1 * seed, delay, growFor(pc, seed), rimEdge(u, v));
       n++;
     }
   });
@@ -428,7 +429,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
       const nc = leafNormal(spec, false, u, v);
       const seed = r();
       const delay = clamp(0.02 + 0.18 * r(), 0, 1);
-      push(pc, po, nc, no, nextGlyph(r), seed, PART.SEPAL, 8.2 + 1.9 * seed, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, PART.SEPAL, 8.2 + 1.9 * seed, delay, growFor(pc, seed), rimEdge(u, v));
       n++;
     }
   });

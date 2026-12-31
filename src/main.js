@@ -23,6 +23,8 @@ const PITCH_MAX = 0.42;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const ease = (x) => x * x * (3 - 2 * x);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const SWITCH_FADE_MS = 220;
 
 function fail(err) {
   console.error(err);
@@ -148,7 +150,7 @@ try {
   function syncChrome() {
     const idx = FLOWERS.indexOf(activeModel);
     ui.sub.textContent = 'objeto 00' + (idx + 1) + ' · ' + activeModel.kicker;
-    document.title = 'Digital Rose — ' + activeModel.kicker + ' de glifos';
+    document.title = 'Digital Garden — ' + activeModel.kicker + ' de glifos';
     pickerButtons.forEach((btn, key) => {
       const on = key === activeId;
       btn.classList.toggle('is-active', on);
@@ -200,24 +202,29 @@ try {
     syncReadout(0, true);
   }
 
+  function revealStage() {
+    requestAnimationFrame(() => {
+      switching = false;
+      document.body.classList.remove('is-switching');
+    });
+  }
+
   async function selectFlower(id) {
     if (id === activeId || switching) return;
     if (!FLOWERS.some((f) => f.id === id)) return;
-    const cached = loader.peek(id);
-    if (cached) {
-      applyFlower(id, cached);
-      return;
-    }
+    // Cross-fade instead of popping: fade out, swap while hidden, fade in.
+    const fade = reduceMotion ? 0 : SWITCH_FADE_MS;
     switching = true;
     document.body.classList.add('is-switching');
     try {
-      const next = await loader.load(id);
+      const cached = loader.peek(id);
+      const next = cached || (await Promise.all([loader.load(id), wait(fade)]))[0];
+      if (cached) await wait(fade);
       if (id !== activeId) applyFlower(id, next);
     } catch (err) {
       console.error(err);
     } finally {
-      switching = false;
-      document.body.classList.remove('is-switching');
+      revealStage();
     }
   }
 
@@ -495,6 +502,7 @@ try {
     targetY: 0,
     bloomStrength: 0.36,
     exposure: 1.25,
+    settle: 0,
   };
 
   function frame(now) {
@@ -512,6 +520,7 @@ try {
     const bloomU = clamp((p - BLOOM_START) / BLOOM_SPAN, 0, 1);
     const progressU = clamp((p - GROW_START) / (BLOOM_END - GROW_START), 0, 1);
     const bloom = ease(bloomU);
+    const settle = reduceMotion ? 0 : Math.max(0, p - BLOOM_END);
     const presence = Math.min(1, p / 0.03) * (1 - Math.min(1, Math.max(0, (p - 0.955) / 0.045)));
 
     if (viewTween) {
@@ -534,8 +543,8 @@ try {
     const idleYaw = state.autoRotate ? Math.sin(simTime * 0.22) * 0.26 : 0;
     const pitch = BASE_PITCH + state.userPitch;
 
-    // Reserve the HUD bands (top selector/stats, bottom dock) so the flower
-    // head never hides behind the chrome on small screens.
+    // Reserve the HUD bands (top selector, bottom dock) so the flower head
+    // never hides behind the chrome on small screens.
     const topBand = innerWidth <= 640 ? 130 : (innerWidth <= 1079 || innerHeight <= 700 ? 104 : 72);
     const bottomBand = innerWidth <= 640 ? 86 : (innerHeight <= 520 ? 60 : 74);
     const avail = Math.max(0.4, (innerHeight - topBand - bottomBand) / innerHeight);
@@ -557,6 +566,7 @@ try {
     frameState.targetY = state.targetY;
     frameState.bloomStrength = state.bloomStrength;
     frameState.exposure = state.exposure;
+    frameState.settle = settle;
     renderer.render(frameState);
 
     syncReadout(progressU, false);
@@ -575,7 +585,7 @@ try {
     }
 
     if (params.has('debug')) {
-      window.__roseDebug = {
+      window.__gardenDebug = {
         state,
         renderer,
         fps,

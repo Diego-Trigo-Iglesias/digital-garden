@@ -95,6 +95,7 @@ layout(location = 6) in float aPart;
 layout(location = 7) in float aSize;
 layout(location = 8) in float aDelay;
 layout(location = 9) in float aGrow;
+layout(location = 10) in float aEdge;
 
 uniform mat4 uView;
 uniform mat4 uProj;
@@ -106,6 +107,7 @@ uniform float uPulse;
 uniform float uBreath;
 uniform float uSway;
 uniform float uBrightness;
+uniform float uSettle;
 uniform float uPixelRatio;
 uniform float uSizeScale;
 uniform float uCamDist;
@@ -188,12 +190,16 @@ void main() {
   float fade = 1.0;
 
   if (ambient) {
-    // Weightless glyph dust drifting slowly through the dark.
-    float speed = 0.012 + 0.026 * fract(aSeed * 5.31);
+    // Weightless glyph dust drifting slowly through the dark. Pollen (pale
+    // part) rises faster and finer; loose petals flutter a little wider.
+    float pollen = step(3.5, aPart);
+    float speed = (0.012 + 0.026 * fract(aSeed * 5.31)) * mix(1.0, 1.75, pollen);
     float life = fract(fract(aSeed * 9.17) + uTime * speed);
     p.y = mix(-3.45, 1.05, life) + 0.10 * sin(uTime * 0.35 + aSeed * 31.0);
     p.x = aClosed.x + sin(uTime * 0.28 + aSeed * 47.0) * 0.22 + sin(uTime * 0.11 + aSeed * 19.0) * 0.12;
+    p.x += sin(uTime * 0.9 + aSeed * 61.0) * 0.055 * (1.0 - pollen);
     p.z = aClosed.z + cos(uTime * 0.24 + aSeed * 53.0) * 0.16;
+    p.z += cos(uTime * 0.75 + aSeed * 43.0) * 0.04 * (1.0 - pollen);
     fade = smoothstep(0.0, 0.14, life) * (1.0 - smoothstep(0.78, 1.0, life));
     fade *= smoothstep(0.0, 0.35, uGrow) * 0.8 + 0.2;
     float twinkle = 0.58 + 0.42 * sin(uTime * (0.7 + fract(aSeed * 13.0) * 2.1) + aSeed * 80.0);
@@ -217,6 +223,12 @@ void main() {
     p.xz = mat2(ct, -st, st, ct) * p.xz;
 
     p.xyz *= 0.985 + 0.015 * uPresence;
+
+    // After the bloom the petals settle with a small damped spring.
+    float settle = uSettle > 0.0 ? exp(-uSettle * 85.0) * sin(uSettle * 150.0) : 0.0;
+    float settleK = settle * openK;
+    p.xz *= 1.0 + 0.024 * settleK * isPetal;
+    p.y += 0.022 * settleK * isPetal;
   }
 
   vec4 viewPos = uView * vec4(p, 1.0);
@@ -225,9 +237,13 @@ void main() {
   float depth = max(-viewPos.z, 0.5);
   float sizeTwinkle = 0.88 + 0.12 * sin(uTime * (0.9 + fract(aSeed * 11.0)) + aSeed * 60.0);
   float size = aSize * sizeTwinkle;
+  float fringe = smoothstep(0.58, 1.0, aEdge) * step(aPart, 1.8);
   if (!ambient) {
     size *= 1.0 + 0.04 * (1.0 - openK) + 0.022 * uPulse * openK * step(aPart, 0.5);
+    size *= 1.0 + 0.06 * fringe * (0.4 + 0.6 * openK);
     if (!earth) size *= mix(0.55, 1.0, growFade);
+  } else {
+    size *= mix(1.0, 0.68, step(3.5, aPart));
   }
   gl_PointSize = clamp(uPixelRatio * size * uSizeScale * (uCamDist / depth), 1.0, 42.0);
 
@@ -289,6 +305,10 @@ void main() {
     col = mix(uPetalPale, vec3(1.0), 0.25);
     localIntensity = 0.95;
   }
+
+  // Luminous fringe: petal/leaf rims catch a pale glow, stronger once open.
+  localIntensity *= 1.0 + (0.14 + 0.36 * openK) * fringe;
+  col = mix(col, mix(col, vec3(1.0), 0.4), fringe * 0.2 * (0.5 + 0.5 * openK));
 
   // Atmospheric depth: glyphs further behind the rose recede slightly.
   float depthFade = mix(0.62, 1.0, smoothstep(uCamDist + 1.7, uCamDist - 1.4, depth));
@@ -383,6 +403,16 @@ uniform float uExposure;
 uniform float uCenterY;
 out vec4 outColor;
 
+// ACES filmic curve: keeps colour in highlights instead of clipping to white.
+vec3 aces(vec3 x) {
+  const float a = 2.51;
+  const float b = 0.03;
+  const float c = 2.43;
+  const float d = 0.59;
+  const float e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
 void main() {
   vec3 scene = texture(uScene, vUv).rgb;
   vec3 glow = texture(uBloom, vUv).rgb;
@@ -396,7 +426,7 @@ void main() {
   bg += vec3(0.0013, 0.0003, 0.0009) * smoothstep(0.72, 0.02, vUv.y) * smoothstep(1.05, 0.1, d);
 
   vec3 col = scene + bg + glow * uBloomStrength;
-  col = 1.0 - exp(-col * uExposure);
+  col = aces(col * uExposure * 0.62);
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
 
   vec2 q = vUv - 0.5;
@@ -441,6 +471,8 @@ export class RoseRenderer {
     });
     if (!gl) throw new Error('WebGL2 no está disponible en este navegador.');
     this.gl = gl;
+    // HDR render targets keep highlights from clipping before the bloom.
+    this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
 
     this.targets = { scene: null, bloomA: null, bloomB: null };
     this.geometry = null;
@@ -466,7 +498,7 @@ export class RoseRenderer {
     this.sceneProgram = createProgram(gl, SCENE_VS, SCENE_FS, 'scene');
     this.sceneU = uniforms(gl, this.sceneProgram, [
       'uView', 'uProj', 'uTime', 'uBloom', 'uGrow', 'uPresence', 'uPulse', 'uBreath', 'uSway',
-      'uBrightness', 'uPixelRatio', 'uSizeScale', 'uCamDist', 'uAtlas', 'uGrid',
+      'uBrightness', 'uSettle', 'uPixelRatio', 'uSizeScale', 'uCamDist', 'uAtlas', 'uGrid',
       'uPetalDeep', 'uPetalMid', 'uPetalHot', 'uPetalPale',
       'uAccentDeep', 'uAccentMid', 'uAccentHot', 'uAccentPale',
       'uStemDeep', 'uStemMid', 'uStemHot', 'uStemPale',
@@ -552,6 +584,7 @@ export class RoseRenderer {
       [7, geometry.size, 1],
       [8, geometry.delay, 1],
       [9, geometry.grow, 1],
+      [10, geometry.edge, 1],
     ];
     for (const [location, data, size] of attributes) {
       const buffer = gl.createBuffer();
@@ -572,7 +605,17 @@ export class RoseRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      this.hdr ? gl.RGBA16F : gl.RGBA,
+      width,
+      height,
+      0,
+      gl.RGBA,
+      this.hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
+      null,
+    );
 
     const framebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -672,6 +715,7 @@ export class RoseRenderer {
     gl.uniform1f(u.uBreath, s.breath);
     gl.uniform1f(u.uSway, s.sway);
     gl.uniform1f(u.uBrightness, s.brightness);
+    gl.uniform1f(u.uSettle, s.settle ?? 0);
     gl.uniform1f(u.uPixelRatio, this.dpr);
     gl.uniform1f(u.uSizeScale, Math.min(1.24, Math.max(0.82, this.cssHeight / 900)));
     gl.uniform1f(u.uCamDist, dist);
@@ -706,7 +750,7 @@ export class RoseRenderer {
     gl.useProgram(this.brightProgram);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, scene.texture);
-    gl.uniform1f(this.brightU.uThreshold, 0.56);
+    gl.uniform1f(this.brightU.uThreshold, 0.85);
     this._drawQuad();
 
     // Separable blur, twice (the second pass is wider).

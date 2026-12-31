@@ -1,7 +1,8 @@
 // Shared geometry plumbing for every flower model.
+import { clamp, smoothstep } from './math.js';
 
 export const GEOMETRY_KEYS = [
-  'closed', 'open', 'normalClosed', 'normalOpen', 'glyph', 'seed', 'part', 'size', 'delay', 'grow',
+  'closed', 'open', 'normalClosed', 'normalOpen', 'glyph', 'seed', 'part', 'size', 'delay', 'grow', 'edge',
 ];
 
 const ATTRIBUTES = [
@@ -15,6 +16,7 @@ const ATTRIBUTES = [
   ['size', 1],
   ['delay', 1],
   ['grow', 1],
+  ['edge', 1],
 ];
 
 // Collects glyph attributes straight into the Float32Arrays the renderer
@@ -34,7 +36,7 @@ export function createGeometryBuilder(targetCount) {
     }
   }
 
-  function push(closed, open, normalClosed, normalOpen, glyph, seed, part, size, delay, growValue = 1) {
+  function push(closed, open, normalClosed, normalOpen, glyph, seed, part, size, delay, growValue = 1, edge = 0) {
     if (count >= capacity) grow();
     const i = count;
     const i3 = i * 3;
@@ -56,6 +58,7 @@ export function createGeometryBuilder(targetCount) {
     data.size[i] = size;
     data.delay[i] = delay;
     data.grow[i] = growValue;
+    data.edge[i] = edge;
     count++;
   }
 
@@ -66,6 +69,12 @@ export function createGeometryBuilder(targetCount) {
   }
 
   return { push, finish };
+}
+
+// 0 at the heart of a petal/leaf, 1 along its outer rim and tip.
+export function rimEdge(u, v) {
+  const side = Math.pow(clamp(Math.abs(v)), 2.2);
+  return Math.max(side, smoothstep(0.78, 1.0, u));
 }
 
 // Unit normal from the four finite-difference neighbours of a surface point,

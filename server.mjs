@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency static server for Digital Rose.
+// Zero-dependency static server for Digital Garden.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -90,7 +90,7 @@ server.on('error', (err) => {
 server.listen(port, host, () => {
   const url = 'http://' + (host === '0.0.0.0' ? 'localhost' : host) + ':' + port + '/';
   console.log('');
-  console.log('  Digital Rose  ·  OBJECT_001');
+  console.log('  Digital Garden  ·  OBJECT_001');
   console.log('  ' + url);
   console.log('  Ctrl+C para detener.');
   console.log('');
