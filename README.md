@@ -18,7 +18,7 @@ No hace falta instalar nada: el servidor (`server.mjs`) usa solo la librería es
 
 ## Flores de la galería
 
-Los botones de la parte superior (o las teclas `1`–`7`) cambian de flor. Cada una tiene su propia geometría, paleta de color, tema del HUD y encuadre; al elegirla la escena se funde a negro y la nueva flor vuelve a brotar de la tierra desde el principio.
+Los botones de la parte superior (o las teclas `1`–`7`) cambian de flor. Cada una tiene su propia geometría, paleta de color, tema del HUD y encuadre; al elegirla la escena se funde a negro y la nueva flor aparece ya crecida y termina de abrirse en unos segundos. En móvil, la pista de gestos se muestra hasta el primer arrastre o pellizco y el encuadre mide el HUD real (incluido el safe area) para no tapar ninguna flor.
 
 | # | Flor | Modelo | Rasgos |
 | --- | --- | --- | --- |

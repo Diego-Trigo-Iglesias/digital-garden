@@ -266,7 +266,27 @@ body.hud-off .hud button, body.hud-off .hud input { pointer-events: none; }
   letter-spacing: 0.08em;
   color: var(--ink-faint);
   white-space: nowrap;
+  transition: opacity 0.4s ease, visibility 0s linear 0.4s;
 }
+.hint.is-touch {
+  bottom: calc(88px + env(safe-area-inset-bottom));
+  width: max-content;
+  max-width: calc(100vw - 36px);
+  padding: 6px 12px;
+  border-radius: 14px;
+  background: rgba(12, 3, 10, 0.62);
+  border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: var(--ink-dim);
+  font-size: 9.5px;
+  line-height: 1.45;
+  letter-spacing: 0.05em;
+  text-align: center;
+  white-space: normal;
+}
+.hint.is-touch span { display: block; margin-top: 1px; color: var(--ink-faint); }
+body.has-interacted .hint { opacity: 0; visibility: hidden; transition: opacity 0.4s ease, visibility 0s linear 0.4s; }
 
 /* ---------- Dock de floración ---------- */
 .dock {
@@ -450,15 +470,18 @@ body.clean-capture .show-hud { display: none !important; }
   .picker { padding: 3px; gap: 3px; }
   .flower-btn { height: 31px; padding: 0 10px 0 8px; font-size: 10px; gap: 5px; }
   .flower-btn svg { width: 13px; height: 13px; }
+  .hint { max-width: calc(100vw - 36px); white-space: normal; text-align: center; line-height: 1.45; }
   .dock { width: calc(100vw - 20px); gap: 11px; padding: 9px 12px 9px 9px; }
   .play-btn { width: 38px; height: 38px; }
   .dock-read { min-width: 46px; padding-right: 2px; }
   .dock-read .lbl { display: none; }
 }
-@media (max-width: 640px), (max-height: 640px) {
-  .hint { display: none; }
+@media (max-width: 340px) {
+  .flower-btn { padding: 0 7px 0 6px; font-size: 9.5px; gap: 4px; }
+  .flower-btn svg { width: 12px; height: 12px; }
 }
 @media (max-height: 520px) {
+  .hint, .hint.is-touch { bottom: calc(68px + env(safe-area-inset-bottom)); padding: 4px 10px; }
   .top { row-gap: 6px; padding-top: calc(8px + env(safe-area-inset-top)); }
   .brand .sub { display: none; }
   .brand-mark { width: 28px; height: 28px; border-radius: 9px; }

@@ -25,6 +25,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const ease = (x) => x * x * (3 - 2 * x);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SWITCH_FADE_MS = 220;
+const SWITCH_START = 0.62; // al cambiar de flor, brota ya crecida y se abre en unos segundos
 
 function fail(err) {
   console.error(err);
@@ -127,7 +128,14 @@ try {
 
   if (params.get('ui') === '0') document.body.classList.add('hud-off', 'clean-capture');
   if (window.matchMedia('(hover: none)').matches) {
-    ui.hint.textContent = 'Desliza para girar · pellizca para acercar';
+    ui.hint.classList.add('is-touch');
+    ui.hint.innerHTML = 'Desliza para girar · Pellizca para acercar<span>Doble toque para centrar</span>';
+  }
+  let hintDismissed = false;
+  function dismissHint() {
+    if (hintDismissed) return;
+    hintDismissed = true;
+    document.body.classList.add('has-interacted');
   }
 
   // -------------------------------------------------------------------------
@@ -195,11 +203,11 @@ try {
     state.brightness = look.brightness;
     state.bloomStrength = look.bloomStrength;
     state.exposure = look.exposure;
-    state.timeline = 0;
+    state.timeline = reduceMotion ? 0.9 : SWITCH_START;
     lastP = -1;
     lastPctText = '';
     if (!reduceMotion) setPlaying(true);
-    syncReadout(0, true);
+    syncReadout(clamp((state.timeline - GROW_START) / (BLOOM_END - GROW_START), 0, 1), true);
   }
 
   function revealStage() {
@@ -327,6 +335,7 @@ try {
   ui.timeline.addEventListener('pointercancel', endScrub);
   ui.timeline.addEventListener('blur', endScrub);
 
+  if (!document.documentElement.requestFullscreen || document.fullscreenEnabled === false) ui.fullscreen.hidden = true;
   ui.fullscreen.addEventListener('click', toggleFullscreen);
   document.addEventListener('fullscreenchange', () => {
     const on = !!document.fullscreenElement;
@@ -345,6 +354,7 @@ try {
   let lastTap = 0;
 
   function resetView() {
+    dismissHint();
     viewTween = {
       t: 0,
       from: { yaw: state.userYaw, pitch: state.userPitch, zoom: state.zoom },
@@ -378,6 +388,7 @@ try {
     p.x = event.clientX;
     p.y = event.clientY;
     p.moved += Math.abs(dx) + Math.abs(dy);
+    if (p.moved > 8 || pointers.size > 1) dismissHint();
     if (pointers.size === 1) {
       state.userYaw -= dx * 0.0055;
       state.userPitch = clamp(state.userPitch + dy * 0.0038, PITCH_MIN, PITCH_MAX);
@@ -413,6 +424,7 @@ try {
 
   canvas.addEventListener('wheel', (event) => {
     event.preventDefault();
+    dismissHint();
     viewTween = null;
     state.zoom = clamp(state.zoom * Math.exp(event.deltaY * 0.0011), ZOOM_MIN, ZOOM_MAX);
   }, { passive: false });
@@ -447,8 +459,18 @@ try {
   });
 
   // -------------------------------------------------------------------------
-  // Tamaño del lienzo
+  // Tamaño del lienzo y bandas del HUD
   // -------------------------------------------------------------------------
+  // Measured from the real DOM so wrapped selectors and notches never cover
+  // the flower.
+  let topBand = 130;
+  let bottomBand = 86;
+  function measureBands() {
+    const top = document.querySelector('.top');
+    const dock = document.querySelector('.dock');
+    if (top) topBand = Math.round(top.getBoundingClientRect().bottom + 8);
+    if (dock) bottomBand = Math.round(innerHeight - dock.getBoundingClientRect().top + 8);
+  }
   function resize() {
     const cssW = innerWidth;
     const cssH = innerHeight;
@@ -457,9 +479,17 @@ try {
     if (cssW * cssH * dpr * dpr > maxPixels) dpr = Math.sqrt(maxPixels / (cssW * cssH));
     dpr = Math.max(1, dpr);
     renderer.resize(cssW, cssH, dpr);
+    measureBands();
   }
   addEventListener('resize', resize);
   resize();
+  const dockEl = document.querySelector('.dock');
+  if (dockEl) dockEl.addEventListener('transitionend', measureBands);
+  if (window.ResizeObserver) {
+    const bandsObserver = new ResizeObserver(measureBands);
+    bandsObserver.observe(document.querySelector('.top'));
+    if (dockEl) bandsObserver.observe(dockEl);
+  }
 
   // Warm the other flowers one at a time in the worker after the first bloom
   // has settled, so a click is never queued behind the whole gallery.
@@ -545,8 +575,6 @@ try {
 
     // Reserve the HUD bands (top selector, bottom dock) so the flower head
     // never hides behind the chrome on small screens.
-    const topBand = innerWidth <= 640 ? 130 : (innerWidth <= 1079 || innerHeight <= 700 ? 104 : 72);
-    const bottomBand = innerWidth <= 640 ? 86 : (innerHeight <= 520 ? 60 : 74);
     const avail = Math.max(0.4, (innerHeight - topBand - bottomBand) / innerHeight);
     const fit = Math.max(1, 0.84 / avail);
     const shiftPx = (topBand - bottomBand) / 2;
@@ -574,6 +602,7 @@ try {
     if (!ready) {
       ready = true;
       document.body.classList.add('is-ready');
+      requestAnimationFrame(measureBands);
     }
 
     frames++;
