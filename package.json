@@ -1,0 +1,16 @@
+{
+  "name": "digital-rose",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Una escultura de 59.338 glifos que nace de la tierra y florece en tiempo real. WebGL2 puro, sin frameworks y sin audio.",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs --open",
+    "check": "node --check server.mjs && node --check src/main.js && node --check src/renderer.js && node --check src/roseGeometry.js && node --check src/glyphAtlas.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
