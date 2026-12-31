@@ -6,9 +6,10 @@
 // petals. Here it is generalized for the bloom, resampled by surface area and
 // paired with a closed spiral bud so every glyph can morph between both.
 
-export const DESKTOP_GLYPHS = 59338;
+import { TAU, clamp, lerp, smoothstep, mulberry32, pickGlyph } from './math.js';
+import { createGeometryBuilder, normalFrom4 } from './geometry.js';
 
-const TAU = Math.PI * 2;
+export const DESKTOP_GLYPHS = 59338;
 
 export const PART = {
   PETAL: 0,
@@ -20,25 +21,6 @@ export const PART = {
   FLOAT_PALE: 4,
   EARTH: 5.5,
 };
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function rand() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-
-export function smoothstep(a, b, x) {
-  const t = clamp((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-}
 
 // ---------------------------------------------------------------------------
 // Stem: a gently curved spine shared by the stem, leaves and sepals.
@@ -114,38 +96,28 @@ function roseBudPoint(u, thNorm, th, cfg = ROSE) {
   return [r * Math.sin(th), y, r * Math.cos(th)];
 }
 
-function surfaceNormal(fn, a, b, ca, cb, orient) {
-  const e = 0.006;
-  const a1 = Math.min(1, a + e);
-  const a0 = Math.max(0, a - e);
-  const pA1 = fn(a1, b);
-  const pA0 = fn(a0, b);
-  const pB1 = fn(a, b + cb);
-  const pB0 = fn(a, b - cb);
-  const du = [pA1[0] - pA0[0], pA1[1] - pA0[1], pA1[2] - pA0[2]];
-  const dv = [pB1[0] - pB0[0], pB1[1] - pB0[1], pB1[2] - pB0[2]];
-  let n = [
-    du[1] * dv[2] - du[2] * dv[1],
-    du[2] * dv[0] - du[0] * dv[2],
-    du[0] * dv[1] - du[1] * dv[0],
-  ];
-  let len = Math.hypot(n[0], n[1], n[2]);
-  if (len < 1e-9) return [0, 1, 0];
-  n = [n[0] / len, n[1] / len, n[2] / len];
-  if (n[0] * orient[0] + n[1] * orient[1] + n[2] * orient[2] < 0) {
-    n = [-n[0], -n[1], -n[2]];
-  }
-  return n;
-}
-
 function roseOpenNormal(u, th, cfg = ROSE) {
-  const fn = (uu, bb) => roseOpenPoint(uu, bb, cfg);
-  return surfaceNormal(fn, u, th, 0, 0.012, [Math.sin(th) * 0.75, 0.5, Math.cos(th) * 0.75]);
+  const e = 0.006;
+  const et = 0.012;
+  return normalFrom4(
+    roseOpenPoint(Math.min(1, u + e), th, cfg),
+    roseOpenPoint(Math.max(0, u - e), th, cfg),
+    roseOpenPoint(u, th + et, cfg),
+    roseOpenPoint(u, th - et, cfg),
+    [Math.sin(th) * 0.75, 0.5, Math.cos(th) * 0.75],
+  );
 }
 
 function roseBudNormal(u, thNorm, th, cfg = ROSE) {
-  const fn = (uu, bb) => roseBudPoint(uu, thNorm, bb, cfg);
-  return surfaceNormal(fn, u, th, 0, 0.012, [Math.sin(th), 0.25, Math.cos(th)]);
+  const e = 0.006;
+  const et = 0.012;
+  return normalFrom4(
+    roseBudPoint(Math.min(1, u + e), thNorm, th, cfg),
+    roseBudPoint(Math.max(0, u - e), thNorm, th, cfg),
+    roseBudPoint(u, thNorm, th + et, cfg),
+    roseBudPoint(u, thNorm, th - et, cfg),
+    [Math.sin(th), 0.25, Math.cos(th)],
+  );
 }
 
 // Surface-area element of the open rose (used for even glyph density).
@@ -319,7 +291,6 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
   const cfg = { ...ROSE, ...rose };
   const q = targetCount / DESKTOP_GLYPHS;
   const pool = glyphPool.length ? glyphPool : [0];
-  const pickGlyph = (rand) => pool[Math.floor(rand() * pool.length) % pool.length];
 
   const floatTarget = Math.max(120, Math.round(1100 * q));
   const earthTarget = Math.max(140, Math.round(SOIL.count * q));
@@ -334,31 +305,9 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
     sepalCounts.reduce((a, b) => a + b, 0);
   const petalBudget = Math.max(500, targetCount - used);
 
-  const A = {
-    closed: [],
-    open: [],
-    normalClosed: [],
-    normalOpen: [],
-    glyph: [],
-    seed: [],
-    part: [],
-    size: [],
-    delay: [],
-    grow: [],
-  };
-
-  const push = (c, o, nc, no, glyph, seed, part, size, delay, grow = 1) => {
-    A.closed.push(c[0], c[1], c[2]);
-    A.open.push(o[0], o[1], o[2]);
-    A.normalClosed.push(nc[0], nc[1], nc[2]);
-    A.normalOpen.push(no[0], no[1], no[2]);
-    A.glyph.push(glyph);
-    A.seed.push(seed);
-    A.part.push(part);
-    A.size.push(size);
-    A.delay.push(delay);
-    A.grow.push(grow);
-  };
+  const builder = createGeometryBuilder(targetCount);
+  const { push } = builder;
+  const nextGlyph = (rand) => pickGlyph(pool, rand);
 
   // Order in which each glyph sprouts from the soil: bottom of the stem first,
   // bud last, with a little jitter so the wavefront is organic.
@@ -385,7 +334,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
     const nc = roseBudNormal(u, thNorm, th, cfg);
 
     const seed = rand();
-    const glyph = pickGlyph(rand);
+    const glyph = nextGlyph(rand);
     // Outer petals are first (low thetaNorm), the heart unfurls last.
     let delay = Math.pow(thNorm, 1.05) + 0.07 * (rand() - 0.5);
     delay = clamp(delay * 1.02, 0, 1);
@@ -407,7 +356,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
       roseOpenPoint(u, th, cfg),
       roseBudNormal(u, thNorm, th, cfg),
       roseOpenNormal(u, th, cfg),
-      pickGlyph(rand),
+      nextGlyph(rand),
       seed,
       PART.PETAL,
       8.8 + 2.4 * seed,
@@ -433,7 +382,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
     n[1] /= nl;
     n[2] /= nl;
     const seed = stemRand();
-    push(p, p, n, n, pickGlyph(stemRand), seed, PART.STEM, 8.0 + 1.8 * seed, 0, growFor(p, seed));
+    push(p, p, n, n, nextGlyph(stemRand), seed, PART.STEM, 8.0 + 1.8 * seed, 0, growFor(p, seed));
   }
 
   // ---- Leaves -------------------------------------------------------------
@@ -455,7 +404,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
       const nc = leafNormal(spec, false, u, v);
       const seed = r();
       const delay = clamp(0.12 + 0.16 * u + 0.08 * r(), 0, 1);
-      push(pc, po, nc, no, pickGlyph(r), seed, PART.LEAF, 8.6 + 2.1 * seed, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, PART.LEAF, 8.6 + 2.1 * seed, delay, growFor(pc, seed));
       n++;
     }
   });
@@ -479,7 +428,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
       const nc = leafNormal(spec, false, u, v);
       const seed = r();
       const delay = clamp(0.02 + 0.18 * r(), 0, 1);
-      push(pc, po, nc, no, pickGlyph(r), seed, PART.SEPAL, 8.2 + 1.9 * seed, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, PART.SEPAL, 8.2 + 1.9 * seed, delay, growFor(pc, seed));
       n++;
     }
   });
@@ -507,7 +456,7 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
     else part = PART.FLOAT_PALE;
 
     const size = large ? 14 + floatRand() * 8 : 5.0 + floatRand() * 3.8;
-    push(p, p, [0, 0, 1], [0, 0, 1], pickGlyph(floatRand), seed, part, size, 0, 1);
+    push(p, p, [0, 0, 1], [0, 0, 1], nextGlyph(floatRand), seed, part, size, 0, 1);
   }
 
   // ---- Earth: the soil the rose is born from ------------------------------
@@ -530,30 +479,15 @@ export function buildRoseGeometry({ targetCount = DESKTOP_GLYPHS, glyphPool = [0
     n = [n[0] / nl, n[1] / nl, n[2] / nl];
     const seed = earthRand();
     const size = 5.6 + 3.2 * seed;
-    push(p, p, n, n, pickGlyph(earthRand), seed, PART.EARTH, size, 0, 1);
+    push(p, p, n, n, nextGlyph(earthRand), seed, PART.EARTH, size, 0, 1);
   }
 
-  const count = A.seed.length;
-  return {
-    count,
-    targetCount,
-    closed: new Float32Array(A.closed),
-    open: new Float32Array(A.open),
-    normalClosed: new Float32Array(A.normalClosed),
-    normalOpen: new Float32Array(A.normalOpen),
-    glyph: new Float32Array(A.glyph),
-    seed: new Float32Array(A.seed),
-    part: new Float32Array(A.part),
-    size: new Float32Array(A.size),
-    delay: new Float32Array(A.delay),
-    grow: new Float32Array(A.grow),
-    stats: {
-      petals: petalBudget,
-      stem: stemCount,
-      leaves: leafCounts.reduce((a, b) => a + b, 0),
-      sepals: sepalCounts.reduce((a, b) => a + b, 0),
-      floating: floatTarget,
-      earth: earthTarget,
-    },
-  };
+  return builder.finish({
+    petals: petalBudget,
+    stem: stemCount,
+    leaves: leafCounts.reduce((a, b) => a + b, 0),
+    sepals: sepalCounts.reduce((a, b) => a + b, 0),
+    floating: floatTarget,
+    earth: earthTarget,
+  });
 }

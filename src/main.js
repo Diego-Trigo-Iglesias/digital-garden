@@ -1,5 +1,6 @@
 import { createGlyphAtlas } from './glyphAtlas.js';
-import { FLOWERS, DESKTOP_GLYPHS, buildFlowerGeometry } from './models.js';
+import { FLOWERS, DESKTOP_GLYPHS } from './models.js';
+import { createGeometryLoader } from './geometryLoader.js';
 import { RoseRenderer } from './renderer.js';
 
 const canvas = document.getElementById('stage');
@@ -63,22 +64,14 @@ try {
   if (params.has('ys')) { roseCfg.Y_SCALE = Number(params.get('ys')); roseCfg.SCALE = 1.24; }
   if (params.has('sc')) roseCfg.SCALE = Number(params.get('sc'));
 
-  const geomCache = new Map();
-  function geometryFor(id) {
-    if (!geomCache.has(id)) {
-      geomCache.set(
-        id,
-        buildFlowerGeometry(id, { targetCount, glyphPool: atlas.pool, rose: roseCfg }),
-      );
-    }
-    return geomCache.get(id);
-  }
-
   const requested = params.get('flor');
   const initialId = FLOWERS.some((f) => f.id === requested) ? requested : FLOWERS[0].id;
   let activeId = initialId;
   let activeModel = FLOWERS.find((f) => f.id === activeId);
-  let geometry = geometryFor(activeId);
+  // Geometry is built in a worker, so the first frame never blocks the main
+  // thread; the loader caches by id and falls back to a sync build.
+  const loader = createGeometryLoader({ targetCount, glyphPool: atlas.pool, rose: roseCfg });
+  let geometry = await loader.load(activeId);
 
   const renderOptions = {};
   if (params.has('bs')) renderOptions.bloomStrength = Number(params.get('bs'));
@@ -89,6 +82,18 @@ try {
   // -------------------------------------------------------------------------
   // Estado de la pieza
   // -------------------------------------------------------------------------
+  // Each species brings its own framing and light so the head always fits.
+  function framingFor(model) {
+    return {
+      targetY: model.view?.targetY ?? -1.69,
+      zoom: model.view?.zoom ?? 1,
+      brightness: model.render?.brightness ?? 1,
+      bloomStrength: model.render?.bloomStrength ?? 0.36,
+      exposure: model.render?.exposure ?? 1.25,
+    };
+  }
+
+  const initialLook = framingFor(activeModel);
   const state = {
     time: 0,
     timeline: params.has('t') ? Number(params.get('t')) : (reduceMotion ? 0.9 : 0),
@@ -96,13 +101,20 @@ try {
     autoRotate: !reduceMotion,
     userYaw: params.has('yaw') ? Number(params.get('yaw')) : 0,
     userPitch: params.has('pitch') ? Number(params.get('pitch')) : 0,
-    zoom: params.has('zoom') ? Number(params.get('zoom')) : (activeModel.view?.zoom ?? 1),
-    targetY: params.has('target') ? Number(params.get('target')) : (activeModel.view?.targetY ?? -1.69),
-    brightness: activeModel.render?.brightness ?? 1,
-    bloomStrength: activeModel.render?.bloomStrength ?? 0.36,
-    exposure: activeModel.render?.exposure ?? 1.25,
+    zoom: params.has('zoom') ? Number(params.get('zoom')) : initialLook.zoom,
+    targetY: params.has('target') ? Number(params.get('target')) : initialLook.targetY,
+    brightness: initialLook.brightness,
+    bloomStrength: initialLook.bloomStrength,
+    exposure: initialLook.exposure,
     frames: 0,
   };
+
+  // Frame-to-frame state shared by the gallery, the readout and the orbit.
+  let switching = false;
+  let viewTween = null;
+  let lastP = -1;
+  let lastFrameText = '';
+  let lastPctText = '';
 
   // -------------------------------------------------------------------------
   // Interfaz
@@ -179,12 +191,9 @@ try {
     pickerButtons.set(model.id, btn);
   }
 
-  let switching = false;
-
-  function applyFlower(id) {
+  function applyFlower(id, next) {
     const model = FLOWERS.find((f) => f.id === id);
     if (!model) return;
-    const next = geometryFor(id);
     activeId = id;
     activeModel = model;
     geometry = next;
@@ -192,15 +201,15 @@ try {
     renderer.setPalette(model.palette);
     applyTheme(model);
     syncChrome();
-    // Each species brings its own framing and light so the head always fits.
-    if (!params.has('target')) state.targetY = model.view?.targetY ?? -1.69;
-    if (!params.has('zoom')) state.zoom = model.view?.zoom ?? 1;
+    const look = framingFor(model);
+    if (!params.has('target')) state.targetY = look.targetY;
+    if (!params.has('zoom')) state.zoom = look.zoom;
     state.userYaw = 0;
     state.userPitch = 0;
     viewTween = null;
-    state.brightness = model.render?.brightness ?? 1;
-    state.bloomStrength = model.render?.bloomStrength ?? 0.36;
-    state.exposure = model.render?.exposure ?? 1.25;
+    state.brightness = look.brightness;
+    state.bloomStrength = look.bloomStrength;
+    state.exposure = look.exposure;
     state.timeline = 0;
     lastP = -1;
     lastFrameText = '';
@@ -209,29 +218,25 @@ try {
     syncReadout(0, 0, true);
   }
 
-  function selectFlower(id) {
+  async function selectFlower(id) {
     if (id === activeId || switching) return;
     if (!FLOWERS.some((f) => f.id === id)) return;
-    if (geomCache.has(id)) {
-      applyFlower(id);
+    const cached = loader.peek(id);
+    if (cached) {
+      applyFlower(id, cached);
       return;
     }
-    // Uncached: let the pressed state paint before the synchronous build.
     switching = true;
     document.body.classList.add('is-switching');
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        try {
-          applyFlower(id);
-        } catch (err) {
-          console.error(err);
-        }
-        requestAnimationFrame(() => {
-          document.body.classList.remove('is-switching');
-          switching = false;
-        });
-      }, 0);
-    });
+    try {
+      const next = await loader.load(id);
+      if (id !== activeId) applyFlower(id, next);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      switching = false;
+      document.body.classList.remove('is-switching');
+    }
   }
 
   picker.addEventListener('keydown', (event) => {
@@ -254,9 +259,6 @@ try {
   // -------------------------------------------------------------------------
   let scrubbing = false;
   let resumeAfterScrub = false;
-  let lastP = -1;
-  let lastFrameText = '';
-  let lastPctText = '';
 
   function syncReadout(p, progressU, force) {
     const frame = Math.min(TOTAL_FRAMES, Math.floor(p * TOTAL_FRAMES) + 1);
@@ -359,7 +361,6 @@ try {
   const pointers = new Map();
   let pinchDist = 0;
   let lastTap = 0;
-  let viewTween = null;
 
   function resetView() {
     viewTween = {
@@ -478,20 +479,18 @@ try {
   addEventListener('resize', resize);
   resize();
 
-  // Warm the other flowers in the background so switching feels instant.
-  if (!small && !params.has('nowarm')) {
-    let delayMs = 2600;
-    for (const model of FLOWERS) {
-      if (model.id === activeId) continue;
-      setTimeout(() => {
-        try {
-          if (!geomCache.has(model.id)) geometryFor(model.id);
-        } catch (err) {
-          console.warn(err);
-        }
-      }, delayMs);
-      delayMs += 520;
-    }
+  // Warm the other flowers one at a time in the worker after the first bloom
+  // has settled, so a click is never queued behind the whole gallery.
+  if (!small) {
+    const rest = FLOWERS.map((f) => f.id).filter((id) => id !== activeId);
+    const warmNext = (index) => {
+      if (index >= rest.length) return;
+      loader
+        .load(rest[index])
+        .catch((err) => console.warn(err))
+        .finally(() => setTimeout(() => warmNext(index + 1), 700));
+    };
+    setTimeout(() => warmNext(0), 1200);
   }
 
   // -------------------------------------------------------------------------
@@ -503,6 +502,25 @@ try {
   let fps = 60;
   let simTime = 0;
   let ready = false;
+
+  // Reused every frame by the renderer: no per-frame state allocation.
+  const frameState = {
+    time: 0,
+    bloom: 0,
+    grow: 0,
+    presence: 0,
+    pulse: 0,
+    breath: 0,
+    sway: 0,
+    brightness: 1,
+    yaw: 0,
+    pitch: 0,
+    zoom: 1,
+    shiftPx: 0,
+    targetY: 0,
+    bloomStrength: 0.36,
+    exposure: 1.25,
+  };
 
   function frame(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
@@ -547,23 +565,22 @@ try {
     const fit = Math.max(1, 0.84 / avail);
     const shiftPx = (topBand - bottomBand) / 2;
 
-    renderer.render({
-      time: simTime,
-      bloom,
-      grow: growU,
-      presence,
-      pulse: pulse * (reduceMotion ? 0.5 : 1),
-      breath,
-      sway,
-      brightness: state.brightness,
-      yaw: idleYaw + state.userYaw,
-      pitch,
-      zoom: state.zoom * fit,
-      shiftPx,
-      targetY: state.targetY,
-      bloomStrength: state.bloomStrength,
-      exposure: state.exposure,
-    });
+    frameState.time = simTime;
+    frameState.bloom = bloom;
+    frameState.grow = growU;
+    frameState.presence = presence;
+    frameState.pulse = pulse * (reduceMotion ? 0.5 : 1);
+    frameState.breath = breath;
+    frameState.sway = sway;
+    frameState.brightness = state.brightness;
+    frameState.yaw = idleYaw + state.userYaw;
+    frameState.pitch = pitch;
+    frameState.zoom = state.zoom * fit;
+    frameState.shiftPx = shiftPx;
+    frameState.targetY = state.targetY;
+    frameState.bloomStrength = state.bloomStrength;
+    frameState.exposure = state.exposure;
+    renderer.render(frameState);
 
     syncReadout(p, progressU, false);
 

@@ -11,28 +11,10 @@ import {
   STEM,
   stemCenter,
 } from './roseGeometry.js';
+import { TAU, clamp, lerp, smoothstep, mulberry32, pickGlyph } from './math.js';
+import { createGeometryBuilder, normalFrom4 } from './geometry.js';
 
 export { DESKTOP_GLYPHS };
-
-const TAU = Math.PI * 2;
-const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-
-function smoothstep(a, b, x) {
-  const t = clamp((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-}
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function rand() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const PART = {
   PETAL: 0,
@@ -216,29 +198,39 @@ function leafPoint(spec, open, u, v) {
   return [x, y, z];
 }
 
-function normalAt(fn, u, v, orient) {
-  const e = 0.008;
-  const a = fn(Math.min(1, u + e), v);
-  const b = fn(Math.max(0, u - e), v);
-  const c = fn(u, Math.min(1, v + e));
-  const d = fn(u, Math.max(-1, v - e));
-  const ux = a[0] - b[0], uy = a[1] - b[1], uz = a[2] - b[2];
-  const vx = c[0] - d[0], vy = c[1] - d[1], vz = c[2] - d[2];
-  let nx = uy * vz - uz * vy;
-  let ny = uz * vx - ux * vz;
-  let nz = ux * vy - uy * vx;
-  const len = Math.hypot(nx, ny, nz);
-  if (len < 1e-9) return [orient[0], orient[1], orient[2]];
-  nx /= len; ny /= len; nz /= len;
-  if (nx * orient[0] + ny * orient[1] + nz * orient[2] < 0) {
-    nx = -nx; ny = -ny; nz = -nz;
-  }
-  return [nx, ny, nz];
+const NORMAL_EPS = 0.008;
+
+function petalOpenNormal(p, theta, u, v) {
+  const e = NORMAL_EPS;
+  return normalFrom4(
+    petalOpenPoint(p, theta, Math.min(1, u + e), v),
+    petalOpenPoint(p, theta, Math.max(0, u - e), v),
+    petalOpenPoint(p, theta, u, Math.min(1, v + e)),
+    petalOpenPoint(p, theta, u, Math.max(-1, v - e)),
+    [Math.cos(theta) * 0.3, 0.85, Math.sin(theta) * 0.3],
+  );
+}
+
+function budNormal(cfg, theta, u, v) {
+  const e = NORMAL_EPS;
+  return normalFrom4(
+    budPoint(cfg, theta, Math.min(1, u + e), v),
+    budPoint(cfg, theta, Math.max(0, u - e), v),
+    budPoint(cfg, theta, u, Math.min(1, v + e)),
+    budPoint(cfg, theta, u, Math.max(-1, v - e)),
+    [Math.cos(theta), 0.3, Math.sin(theta)],
+  );
 }
 
 function leafNormal(spec, open, u, v) {
-  const fn = (uu, vv) => leafPoint(spec, open, uu, vv);
-  let n = normalAt(fn, u, v, [0, 1, 0]);
+  const e = NORMAL_EPS;
+  let n = normalFrom4(
+    leafPoint(spec, open, Math.min(1, u + e), v),
+    leafPoint(spec, open, Math.max(0, u - e), v),
+    leafPoint(spec, open, u, Math.min(1, v + e)),
+    leafPoint(spec, open, u, Math.max(-1, v - e)),
+    [0, 1, 0],
+  );
   if (n[1] < 0.02) {
     n = [-n[0], Math.abs(n[1]) + 0.25, -n[2]];
     const l = Math.hypot(n[0], n[1], n[2]) || 1;
@@ -253,28 +245,14 @@ function leafNormal(spec, open, u, v) {
 function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } = {}) {
   const q = targetCount / DESKTOP_GLYPHS;
   const pool = glyphPool.length ? glyphPool : [0];
-  const pickGlyph = (rand) => pool[Math.floor(rand() * pool.length) % pool.length];
 
   const growTop = preset.closed.baseY + preset.closed.height;
   const growFor = (pt, seed) =>
     clamp((pt[1] - SOIL.y) / (growTop - SOIL.y) + 0.05 * (seed - 0.5), 0, 1);
 
-  const A = {
-    closed: [], open: [], normalClosed: [], normalOpen: [],
-    glyph: [], seed: [], part: [], size: [], delay: [], grow: [],
-  };
-  const push = (c, o, nc, no, glyph, seed, part, size, delay, grow = 1) => {
-    A.closed.push(c[0], c[1], c[2]);
-    A.open.push(o[0], o[1], o[2]);
-    A.normalClosed.push(nc[0], nc[1], nc[2]);
-    A.normalOpen.push(no[0], no[1], no[2]);
-    A.glyph.push(glyph);
-    A.seed.push(seed);
-    A.part.push(part);
-    A.size.push(size);
-    A.delay.push(delay);
-    A.grow.push(grow);
-  };
+  const builder = createGeometryBuilder(targetCount);
+  const { push } = builder;
+  const nextGlyph = (rand) => pickGlyph(pool, rand);
 
   const earthTarget = Math.max(140, Math.round(SOIL.count * q));
   const floatTarget = Math.max(110, Math.round(1000 * q));
@@ -310,16 +288,14 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
     let n = 0;
     let guard = 0;
     const addPetal = (u, v, theta, soft) => {
-      const openFn = (uu, vv) => petalOpenPoint(whorl, theta, uu, vv);
-      const closedFn = (uu, vv) => budPoint(closedCfg, theta, uu, vv);
-      const po = openFn(u, v);
-      const pc = closedFn(u, v);
-      const no = normalAt(openFn, u, v, [Math.cos(theta) * 0.3, 0.85, Math.sin(theta) * 0.3]);
-      const nc = normalAt(closedFn, u, v, [Math.cos(theta), 0.3, Math.sin(theta)]);
+      const po = petalOpenPoint(whorl, theta, u, v);
+      const pc = budPoint(closedCfg, theta, u, v);
+      const no = petalOpenNormal(whorl, theta, u, v);
+      const nc = budNormal(closedCfg, theta, u, v);
       const seed = r();
       const delay = clamp((whorl.delay ?? 0.06) + (whorl.delayU ?? 0.26) * u + (soft ? 0.06 * (r() - 0.5) : 0), 0, 1);
       const size = (whorl.size ?? 8.8) + 2.2 * seed + 0.35 * Math.sin(u * 9 + theta * 2);
-      push(pc, po, nc, no, pickGlyph(r), seed, whorl.part ?? PART.PETAL, size, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, whorl.part ?? PART.PETAL, size, delay, growFor(pc, seed));
       n++;
     };
     while (n < count && guard < count * 70) {
@@ -357,7 +333,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
         const n = [(Math.cos(ang) * fr * 0.5) / nl, 1 / nl, (Math.sin(ang) * fr * 0.5) / nl];
         const seed = r();
         const delay = clamp(0.04 + 0.10 * fr + 0.05 * j1, 0, 1);
-        push(closed, open, n, n, pickGlyph(r), seed, PART.ACCENT, 8.4 + 1.8 * seed, delay, growFor(closed, seed));
+        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.4 + 1.8 * seed, delay, growFor(closed, seed));
       }
     } else if (acc.kind === 'stamens') {
       const K = acc.filaments ?? 6;
@@ -382,7 +358,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
         const n = [dx / nl, 0.6 / nl, dz / nl];
         const seed = r();
         const delay = clamp(0.02 + 0.16 * r(), 0, 1);
-        push(closed, open, n, n, pickGlyph(r), seed, PART.ACCENT, 8.2 + 2.0 * seed, delay, growFor(closed, seed));
+        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.2 + 2.0 * seed, delay, growFor(closed, seed));
       }
     } else {
       // 'glow': warm throat of a cup flower
@@ -395,7 +371,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
         const n = [(Math.cos(ang) * rr * 2) / nl, 1 / nl, (Math.sin(ang) * rr * 2) / nl];
         const seed = r();
         const delay = clamp(0.02 + 0.12 * r(), 0, 1);
-        push(closed, open, n, n, pickGlyph(r), seed, PART.ACCENT, 8.2 + 1.9 * seed, delay, growFor(closed, seed));
+        push(closed, open, n, n, nextGlyph(r), seed, PART.ACCENT, 8.2 + 1.9 * seed, delay, growFor(closed, seed));
       }
     }
   }
@@ -417,7 +393,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
     const nl = Math.hypot(n[0], n[1], n[2]) || 1;
     n = [n[0] / nl, n[1] / nl, n[2] / nl];
     const seed = stemRand();
-    push(p, p, n, n, pickGlyph(stemRand), seed, PART.STEM, 8.0 + 1.8 * seed, 0, growFor(p, seed));
+    push(p, p, n, n, nextGlyph(stemRand), seed, PART.STEM, 8.0 + 1.8 * seed, 0, growFor(p, seed));
   }
 
   // ---- Leaves -------------------------------------------------------------
@@ -431,7 +407,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
       const nc = leafNormal(spec, false, u, v);
       const seed = r();
       const delay = clamp((spec.delayBase ?? 0.10) + 0.16 * u + delayJitter, 0, 1);
-      push(pc, po, nc, no, pickGlyph(r), seed, PART.LEAF, (spec.size ?? 8.6) + 2.1 * seed, delay, growFor(pc, seed));
+      push(pc, po, nc, no, nextGlyph(r), seed, PART.LEAF, (spec.size ?? 8.6) + 2.1 * seed, delay, growFor(pc, seed));
     };
     let n = 0;
     let tries = 0;
@@ -467,7 +443,7 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
     const roll = floatRand();
     let part = roll < 0.62 ? PART.FLOAT_PETAL : roll < 0.88 ? PART.FLOAT_LEAF : PART.FLOAT_PALE;
     const size = large ? 14 + floatRand() * 8 : 5.0 + floatRand() * 3.8;
-    push(p, p, [0, 0, 1], [0, 0, 1], pickGlyph(floatRand), seed, part, size, 0, 1);
+    push(p, p, [0, 0, 1], [0, 0, 1], nextGlyph(floatRand), seed, part, size, 0, 1);
   }
 
   // ---- Earth --------------------------------------------------------------
@@ -490,31 +466,17 @@ function buildPreset(preset, { targetCount = DESKTOP_GLYPHS, glyphPool = [0] } =
     n = [n[0] / nl, n[1] / nl, n[2] / nl];
     const seed = earthRand();
     const size = 5.6 + 3.2 * seed;
-    push(p, p, n, n, pickGlyph(earthRand), seed, PART.EARTH, size, 0, 1);
+    push(p, p, n, n, nextGlyph(earthRand), seed, PART.EARTH, size, 0, 1);
   }
 
-  return {
-    count: A.seed.length,
-    targetCount,
-    closed: new Float32Array(A.closed),
-    open: new Float32Array(A.open),
-    normalClosed: new Float32Array(A.normalClosed),
-    normalOpen: new Float32Array(A.normalOpen),
-    glyph: new Float32Array(A.glyph),
-    seed: new Float32Array(A.seed),
-    part: new Float32Array(A.part),
-    size: new Float32Array(A.size),
-    delay: new Float32Array(A.delay),
-    grow: new Float32Array(A.grow),
-    stats: {
-      petals: petalBudget,
-      accent: accentCount,
-      stem: stemCount,
-      leaves: leafCounts.reduce((a, b) => a + b, 0),
-      floating: floatTarget,
-      earth: earthTarget,
-    },
-  };
+  return builder.finish({
+    petals: petalBudget,
+    accent: accentCount,
+    stem: stemCount,
+    leaves: leafCounts.reduce((a, b) => a + b, 0),
+    floating: floatTarget,
+    earth: earthTarget,
+  });
 }
 
 // ---------------------------------------------------------------------------

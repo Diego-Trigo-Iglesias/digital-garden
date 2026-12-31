@@ -37,45 +37,46 @@ function uniforms(gl, program, names) {
 }
 
 // ---------------------------------------------------------------------------
-// Matrices (column-major, enough for one camera)
+// Camera matrices (column-major, written in place every frame -> no garbage)
 // ---------------------------------------------------------------------------
-function perspective(fovy, aspect, near, far) {
+const FOV = (30 * Math.PI) / 180;
+const FIT_HEIGHT = 5.86;
+const FIT_WIDTH = 3.3;
+
+function setPerspective(out, fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy / 2);
   const nf = 1 / (near - far);
-  return new Float32Array([
-    f / aspect, 0, 0, 0,
-    0, f, 0, 0,
-    0, 0, (far + near) * nf, -1,
-    0, 0, 2 * far * near * nf, 0,
-  ]);
+  out[0] = f / aspect; out[1] = 0; out[2] = 0; out[3] = 0;
+  out[4] = 0; out[5] = f; out[6] = 0; out[7] = 0;
+  out[8] = 0; out[9] = 0; out[10] = (far + near) * nf; out[11] = -1;
+  out[12] = 0; out[13] = 0; out[14] = 2 * far * near * nf; out[15] = 0;
 }
 
-function lookAt(eye, center, up) {
-  let zx = eye[0] - center[0];
-  let zy = eye[1] - center[1];
-  let zz = eye[2] - center[2];
+// Eye at (ex, ey, ez) looking at (cx, cy, cz), up = +Y.
+function setLookAt(out, ex, ey, ez, cx, cy, cz) {
+  let zx = ex - cx;
+  let zy = ey - cy;
+  let zz = ez - cz;
   let l = Math.hypot(zx, zy, zz) || 1;
   zx /= l; zy /= l; zz /= l;
 
-  let xx = up[1] * zz - up[2] * zy;
-  let xy = up[2] * zx - up[0] * zz;
-  let xz = up[0] * zy - up[1] * zx;
-  l = Math.hypot(xx, xy, xz) || 1;
-  xx /= l; xy /= l; xz /= l;
+  // x = up × z, with up = (0, 1, 0)
+  let xx = zz;
+  let xz = -zx;
+  l = Math.hypot(xx, xz) || 1;
+  xx /= l; xz /= l;
 
-  const yx = zy * xz - zz * xy;
+  const yx = zy * xz - zz * 0;
   const yy = zz * xx - zx * xz;
-  const yz = zx * xy - zy * xx;
+  const yz = zx * 0 - zy * xx;
 
-  return new Float32Array([
-    xx, yx, zx, 0,
-    xy, yy, zy, 0,
-    xz, yz, zz, 0,
-    -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
-    -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
-    -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
-    1,
-  ]);
+  out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0;
+  out[4] = 0; out[5] = yy; out[6] = zy; out[7] = 0;
+  out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
+  out[12] = -(xx * ex + xz * ez);
+  out[13] = -(yx * ex + yy * ey + yz * ez);
+  out[14] = -(zx * ex + zy * ey + zz * ez);
+  out[15] = 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -412,20 +413,22 @@ void main() {
 // ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
-const DEFAULT_PALETTE = {
-  petal: [[0.045, 0.001, 0.012], [0.30, 0.004, 0.060], [1.00, 0.018, 0.160], [1.00, 0.28, 0.52]],
-  accent: [[0.045, 0.001, 0.012], [0.30, 0.004, 0.060], [1.00, 0.018, 0.160], [1.00, 0.28, 0.52]],
-  stem: [[0.003, 0.032, 0.013], [0.012, 0.36, 0.115], [0.14, 0.90, 0.34], [0.46, 0.95, 0.60]],
-  leaf: [[0.003, 0.032, 0.013], [0.012, 0.36, 0.115], [0.14, 0.90, 0.34], [0.46, 0.95, 0.60]],
-  spark: [1.0, 0.42, 0.64],
-};
+const PALETTE_CHANNELS = [
+  ['Petal', 'petal'],
+  ['Accent', 'accent'],
+  ['Stem', 'stem'],
+  ['Leaf', 'leaf'],
+];
 
 export class RoseRenderer {
   constructor(canvas, atlas, geometry, options = {}) {
     this.canvas = canvas;
     this.atlas = atlas;
     this.options = { exposure: 1.25, bloomStrength: 0.36, ...options };
-    this.palette = options.palette || DEFAULT_PALETTE;
+    this.palette = options.palette;
+    this.paletteUniforms = [];
+    this.view = new Float32Array(16);
+    this.proj = new Float32Array(16);
 
     const gl = canvas.getContext('webgl2', {
       antialias: false,
@@ -451,6 +454,7 @@ export class RoseRenderer {
     this.pointCount = 0;
 
     this.initGL();
+    if (this.palette) this.setPalette(this.palette);
     this.setGeometry(geometry);
     this.setAtlas(atlas);
     this.resize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight, 1);
@@ -501,7 +505,20 @@ export class RoseRenderer {
   }
 
   setPalette(palette) {
-    if (palette) this.palette = palette;
+    if (!palette) return;
+    this.palette = palette;
+    const u = this.sceneU;
+    this.paletteUniforms = [];
+    for (const [prefix, key] of PALETTE_CHANNELS) {
+      const ramp = palette[key];
+      this.paletteUniforms.push(
+        [u['u' + prefix + 'Deep'], ramp[0]],
+        [u['u' + prefix + 'Mid'], ramp[1]],
+        [u['u' + prefix + 'Hot'], ramp[2]],
+        [u['u' + prefix + 'Pale'], ramp[3]],
+      );
+    }
+    this.paletteUniforms.push([u.uSpark, palette.spark]);
   }
 
   setAtlas(atlas) {
@@ -606,40 +623,33 @@ export class RoseRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  render(s) {
-    const gl = this.gl;
-    if (!this.targets.scene) return;
+  _updateCamera(s, aspect) {
+    const tanHalf = Math.tan(FOV / 2);
+    // Fit the whole sculpture: taller frames are width-limited, wide frames are
+    // height-limited. Set in place -> no per-frame allocations.
+    const dist = Math.max(
+      FIT_HEIGHT / (2 * tanHalf),
+      FIT_WIDTH / (2 * tanHalf * aspect),
+    ) * s.zoom;
 
-    const aspect = this.width / Math.max(this.height, 1);
-    const fov = (30 * Math.PI) / 180;
-    const tanHalf = Math.tan(fov / 2);
-
-    // Fit the whole sculpture: taller frames are width-limited, wide frames are height-limited.
-    const fitHeight = 5.86;
-    const fitWidth = 3.3;
-    const dist =
-      Math.max(
-        fitHeight / (2 * tanHalf),
-        fitWidth / (2 * tanHalf * aspect),
-      ) * s.zoom;
-
-    // Optional vertical framing shift (world units) so the sculpture sits
-    // inside the band left free by the interface.
+    // Optional vertical framing shift (world units) so the sculpture sits inside
+    // the band left free by the interface.
     const shiftWorld = ((s.shiftPx ?? 0) * 2 * dist * tanHalf) / Math.max(this.cssHeight, 1);
-    const target = [0.0, s.targetY + shiftWorld, 0.0];
-    const yaw = s.yaw;
-    const pitch = s.pitch;
-    const eye = [
-      target[0] + dist * Math.sin(yaw) * Math.cos(pitch),
-      target[1] + dist * Math.sin(pitch),
-      target[2] + dist * Math.cos(yaw) * Math.cos(pitch),
-    ];
-    const view = lookAt(eye, target, [0, 1, 0]);
-    const proj = perspective(fov, aspect, 0.1, 80.0);
+    const cy = s.targetY + shiftWorld;
+    const cp = Math.cos(s.pitch);
+    const eyeX = dist * Math.sin(s.yaw) * cp;
+    const eyeY = cy + dist * Math.sin(s.pitch);
+    const eyeZ = dist * Math.cos(s.yaw) * cp;
 
-    const sizeScale = Math.min(1.24, Math.max(0.82, this.cssHeight / 900));
+    setLookAt(this.view, eyeX, eyeY, eyeZ, 0, cy, 0);
+    setPerspective(this.proj, FOV, aspect, 0.1, 80.0);
+    return dist;
+  }
 
-    // 1. Scene -> FBO
+  _drawScene(s, dist) {
+    const gl = this.gl;
+    const u = this.sceneU;
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.scene.framebuffer);
     gl.viewport(0, 0, this.width, this.height);
     gl.disable(gl.BLEND);
@@ -652,72 +662,66 @@ export class RoseRenderer {
     gl.useProgram(this.sceneProgram);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTexture);
-    gl.uniformMatrix4fv(this.sceneU.uView, false, view);
-    gl.uniformMatrix4fv(this.sceneU.uProj, false, proj);
-    gl.uniform1f(this.sceneU.uTime, s.time);
-    gl.uniform1f(this.sceneU.uBloom, s.bloom);
-    gl.uniform1f(this.sceneU.uGrow, s.grow ?? 1);
-    gl.uniform1f(this.sceneU.uPresence, s.presence);
-    gl.uniform1f(this.sceneU.uPulse, s.pulse);
-    gl.uniform1f(this.sceneU.uBreath, s.breath);
-    gl.uniform1f(this.sceneU.uSway, s.sway);
-    gl.uniform1f(this.sceneU.uBrightness, s.brightness);
-    gl.uniform1f(this.sceneU.uPixelRatio, this.dpr);
-    gl.uniform1f(this.sceneU.uSizeScale, sizeScale);
-    gl.uniform1f(this.sceneU.uCamDist, dist);
-    gl.uniform2f(this.sceneU.uGrid, this.atlas.cols, this.atlas.rows);
-    const pal = this.palette;
-    gl.uniform3fv(this.sceneU.uPetalDeep, pal.petal[0]);
-    gl.uniform3fv(this.sceneU.uPetalMid, pal.petal[1]);
-    gl.uniform3fv(this.sceneU.uPetalHot, pal.petal[2]);
-    gl.uniform3fv(this.sceneU.uPetalPale, pal.petal[3]);
-    gl.uniform3fv(this.sceneU.uAccentDeep, pal.accent[0]);
-    gl.uniform3fv(this.sceneU.uAccentMid, pal.accent[1]);
-    gl.uniform3fv(this.sceneU.uAccentHot, pal.accent[2]);
-    gl.uniform3fv(this.sceneU.uAccentPale, pal.accent[3]);
-    gl.uniform3fv(this.sceneU.uStemDeep, pal.stem[0]);
-    gl.uniform3fv(this.sceneU.uStemMid, pal.stem[1]);
-    gl.uniform3fv(this.sceneU.uStemHot, pal.stem[2]);
-    gl.uniform3fv(this.sceneU.uStemPale, pal.stem[3]);
-    gl.uniform3fv(this.sceneU.uLeafDeep, pal.leaf[0]);
-    gl.uniform3fv(this.sceneU.uLeafMid, pal.leaf[1]);
-    gl.uniform3fv(this.sceneU.uLeafHot, pal.leaf[2]);
-    gl.uniform3fv(this.sceneU.uLeafPale, pal.leaf[3]);
-    gl.uniform3fv(this.sceneU.uSpark, pal.spark);
+    gl.uniformMatrix4fv(u.uView, false, this.view);
+    gl.uniformMatrix4fv(u.uProj, false, this.proj);
+    gl.uniform1f(u.uTime, s.time);
+    gl.uniform1f(u.uBloom, s.bloom);
+    gl.uniform1f(u.uGrow, s.grow ?? 1);
+    gl.uniform1f(u.uPresence, s.presence);
+    gl.uniform1f(u.uPulse, s.pulse);
+    gl.uniform1f(u.uBreath, s.breath);
+    gl.uniform1f(u.uSway, s.sway);
+    gl.uniform1f(u.uBrightness, s.brightness);
+    gl.uniform1f(u.uPixelRatio, this.dpr);
+    gl.uniform1f(u.uSizeScale, Math.min(1.24, Math.max(0.82, this.cssHeight / 900)));
+    gl.uniform1f(u.uCamDist, dist);
+    gl.uniform2f(u.uGrid, this.atlas.cols, this.atlas.rows);
+    for (const [location, value] of this.paletteUniforms) {
+      gl.uniform3fv(location, value);
+    }
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.POINTS, 0, this.pointCount);
     gl.disable(gl.BLEND);
+  }
 
-    // 2. Bright pass -> bloomA (half res)
-    const bw = this.targets.bloomA.width;
-    const bh = this.targets.bloomA.height;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.bloomA.framebuffer);
+  _blurPass(from, to, sx, sy) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer);
+    gl.viewport(0, 0, to.width, to.height);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, from.texture);
+    gl.uniform2f(this.blurU.uStep, sx, sy);
+    this._drawQuad();
+  }
+
+  _drawBloom() {
+    const gl = this.gl;
+    const { bloomA, bloomB, scene } = this.targets;
+    const bw = bloomA.width;
+    const bh = bloomA.height;
+
+    // Bright pass -> bloomA (half resolution).
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloomA.framebuffer);
     gl.viewport(0, 0, bw, bh);
     gl.useProgram(this.brightProgram);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.targets.scene.texture);
+    gl.bindTexture(gl.TEXTURE_2D, scene.texture);
     gl.uniform1f(this.brightU.uThreshold, 0.56);
     this._drawQuad();
 
-    // 3. Separable blur, twice (wider second pass)
+    // Separable blur, twice (the second pass is wider).
     gl.useProgram(this.blurProgram);
-    gl.uniform1i(this.blurU.uTexture, 0);
-    const passes = [
-      [this.targets.bloomA, this.targets.bloomB, 1.0 / bw, 0.0, 1.0],
-      [this.targets.bloomB, this.targets.bloomA, 0.0, 1.0 / bh, 1.0],
-      [this.targets.bloomA, this.targets.bloomB, 1.0 / bw, 0.0, 1.45],
-      [this.targets.bloomB, this.targets.bloomA, 0.0, 1.0 / bh, 1.45],
-    ];
-    for (const [from, to, sx, sy, mul] of passes) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer);
-      gl.viewport(0, 0, to.width, to.height);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, from.texture);
-      gl.uniform2f(this.blurU.uStep, sx * mul, sy * mul);
-      this._drawQuad();
-    }
+    const sx = 1 / bw;
+    const sy = 1 / bh;
+    this._blurPass(bloomA, bloomB, sx, 0);
+    this._blurPass(bloomB, bloomA, 0, sy);
+    this._blurPass(bloomA, bloomB, sx * 1.45, 0);
+    this._blurPass(bloomB, bloomA, 0, sy * 1.45);
+  }
 
-    // 4. Composite to the canvas
+  _drawComposite(s) {
+    const gl = this.gl;
+    const u = this.compositeU;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.width, this.height);
     gl.useProgram(this.compositeProgram);
@@ -725,13 +729,22 @@ export class RoseRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.targets.scene.texture);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.targets.bloomA.texture);
-    gl.uniform2f(this.compositeU.uResolution, this.width, this.height);
-    gl.uniform1f(this.compositeU.uTime, s.time);
-    gl.uniform1f(this.compositeU.uBloomStrength, s.bloomStrength ?? this.options.bloomStrength);
-    gl.uniform1f(this.compositeU.uExposure, s.exposure ?? this.options.exposure);
-    gl.uniform1f(this.compositeU.uCenterY, s.centerY ?? 0.56);
+    gl.uniform2f(u.uResolution, this.width, this.height);
+    gl.uniform1f(u.uTime, s.time);
+    gl.uniform1f(u.uBloomStrength, s.bloomStrength ?? this.options.bloomStrength);
+    gl.uniform1f(u.uExposure, s.exposure ?? this.options.exposure);
+    gl.uniform1f(u.uCenterY, s.centerY ?? 0.56);
     this._drawQuad();
-    gl.bindVertexArray(null);
+  }
+
+  render(s) {
+    if (!this.targets.scene) return;
+    const aspect = this.width / Math.max(this.height, 1);
+    const dist = this._updateCamera(s, aspect);
+    this._drawScene(s, dist);
+    this._drawBloom();
+    this._drawComposite(s);
+    this.gl.bindVertexArray(null);
   }
 
   dispose() {

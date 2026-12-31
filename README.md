@@ -11,6 +11,7 @@ Necesitas Node.js 18 o superior.
 ```bash
 npm start        # http://127.0.0.1:4173/
 npm run dev      # igual, pero abre el navegador
+npm test         # hashes de geometría y comprobaciones del builder
 ```
 
 No hace falta instalar nada: el servidor (`server.mjs`) usa solo la librería estándar de Node. También puedes servir la carpeta con cualquier servidor estático (por ejemplo `npx serve .`). Abrir `index.html` con doble clic no funciona, porque los módulos ES necesitan http(s).
@@ -46,8 +47,10 @@ La pieza se reinicia en bucle cada 15 segundos (450 fotogramas a 30 fps): aparec
 ## Cómo funciona
 
 - **Atlas de glifos** (`src/glyphAtlas.js`): un canvas de 1024×1024 con una rejilla de 16×16 glifos (letras, dígitos y símbolos) que se sube como textura. Cada punto de la flor elige un glifo del atlas.
-- **Geometría** (`src/roseGeometry.js` y `src/models.js`): la rosa parte de la superficie paramétrica de Paul Nylander y se muestrea por área. El lirio, el girasol y el tulipán se construyen con generadores procedurales propios (pétalos en verticilos, hojas, tallo, centro y polvo) usando el mismo formato de atributos. Cada punto guarda su posición en brote, su posición en flor, normales, semilla, tamaño, un retardo de apertura por capa y un orden de brote desde la tierra. La tierra (1.300 glifos) rodea la base del tallo y el resto se reparte entre pétalos, centro, tallo, hojas y polvo flotante hasta completar los 59.338 glifos en escritorio.
+- **Geometría** (`src/roseGeometry.js`, `src/models.js`, `src/math.js` y `src/geometry.js`): la rosa parte de la superficie paramétrica de Paul Nylander y se muestrea por área. El lirio, el girasol y el tulipán se construyen con generadores procedurales propios (pétalos en verticilos, hojas, tallo, centro y polvo) usando el mismo formato de atributos. Un único `createGeometryBuilder` escribe directamente sobre los `Float32Array` que consume el renderizador y las funciones de matemáticas (ruido determinista, `smoothstep`, normales) viven en `src/math.js` y `src/geometry.js`, compartidas por los cuatro modelos. Cada punto guarda su posición en brote, su posición en flor, normales, semilla, tamaño, un retardo de apertura por capa y un orden de brote desde la tierra. La tierra (1.300 glifos) rodea la base del tallo y el resto se reparte entre pétalos, centro, tallo, hojas y polvo flotante hasta completar los 59.338 glifos en escritorio.
+- **Carga** (`src/geometryLoader.js` y `src/geometryWorker.js`): las cuatro geometrías se construyen una a una en un Web Worker de módulo, que devuelve los búferes transferidos, de modo que el hilo principal nunca se bloquea al arrancar ni al cambiar de flor. El cargador guarda cada flor en caché, precarga las demás en segundo plano cuando la primera flor ya ha florecido (solo en escritorio) y, si el navegador no permite workers, construye la geometría en el hilo principal como respaldo.
 - **Render** (`src/renderer.js`): shader de puntos aditivos en WebGL2. Primero cada glifo nace de la tierra: brota del montículo en la base del tallo, sube en espiral por el eje del tallo y, a la altura que le toca, se despliega hacia su posición de brote (primero el tallo, luego las hojas y al final los pétalos que forman el capullo). Después llega el morph brote→flor (`smoothstep` con retardo por capa), la iluminación half-Lambert, el balanceo, el pulso interno y el polvo de glifos. El color de cada flor entra por uniformes (pétalo, centro, tallo, hoja y destello), así que cambiar de flor no recompila el shader. Al final, un pase de bloom (bright pass + desenfoque separable) y la composición con tone mapping, gamma, viñeta y grano ligero.
+- **Render por fotograma**: las matrices de cámara se escriben in-place, la paleta se sube con una lista de uniformes precalculada al cambiar de flor y el bucle de `main.js` reutiliza un único objeto de estado, sin reservar memoria por fotograma.
 - **Interfaz** (`src/main.js`, `src/styles.css`): HUD con el panel `rose.js / pose()`, contador `frame NNN/450`, total de glifos, selector de flores en la parte superior y dock de floración. El tema de color del HUD cambia con cada flor. El diseño es responsive: en pantallas pequeñas el panel de código se oculta, los contadores pasan a una pastilla bajo el selector y el encuadre reserva automáticamente la franja del HUD para que la flor nunca quede tapada.
 
 No hay audio, ni Web Audio, ni archivos de sonido en ninguna parte.
@@ -59,20 +62,25 @@ digital-rose/
 ├─ index.html
 ├─ assets/preview.png
 ├─ src/
-│  ├─ main.js          # bucle, estado, galería, controles e interfaz
-│  ├─ models.js        # paletas, modelos procedurales y registro de flores
-│  ├─ renderer.js      # renderizador WebGL2
-│  ├─ roseGeometry.js  # generación determinista de la rosa
-│  ├─ glyphAtlas.js    # atlas de glifos
-│  └─ styles.css       # estilos del HUD
-├─ server.mjs          # servidor estático local sin dependencias
+│  ├─ main.js            # bucle, estado, galería, controles e interfaz
+│  ├─ models.js          # paletas, modelos procedurales y registro de flores
+│  ├─ renderer.js        # renderizador WebGL2 (cámara, escena, bloom, composición)
+│  ├─ roseGeometry.js    # generación determinista de la rosa
+│  ├─ geometry.js        # builder compartido y normales por diferencias finitas
+│  ├─ math.js            # TAU, clamp, lerp, smoothstep, mulberry32 y selectores
+│  ├─ geometryLoader.js  # carga en worker, caché por flor y respaldo síncrono
+│  ├─ geometryWorker.js  # Web Worker de módulo que construye geometrías
+│  ├─ glyphAtlas.js      # atlas de glifos
+│  └─ styles.css         # estilos del HUD
+├─ tests/geometry.test.js # hashes de línea base y contrato del builder
+├─ server.mjs            # servidor estático local sin dependencias
 ├─ package.json
 └─ .github/workflows/pages.yml
 ```
 
 ## Parámetros de URL (depuración)
 
-`?flor=rose|lily|sunflower|tulip` elige la flor inicial. `?t=0.8` fija la línea de tiempo (0–1): `0.02` es la tierra, `0.44` el capullo formado y `0.86` la flor abierta. `pause=1` arranca pausado, `ui=0` oculta la interfaz, `glyphs=20000` cambia el número de glifos, `zoom`, `yaw`, `pitch` y `target` ajustan la cámara, `bs` y `ex` el bloom y la exposición, `nowarm=1` desactiva la precarga de las otras flores y `debug=1` expone `window.__roseDebug` (con `flower`, `geometry`, `grow` y `bloom`).
+`?flor=rose|lily|sunflower|tulip` elige la flor inicial. `?t=0.8` fija la línea de tiempo (0–1): `0.02` es la tierra, `0.44` el capullo formado y `0.86` la flor abierta. `pause=1` arranca pausado, `ui=0` oculta la interfaz, `glyphs=20000` cambia el número de glifos, `zoom`, `yaw`, `pitch` y `target` ajustan la cámara, `bs` y `ex` el bloom y la exposición y `debug=1` expone `window.__roseDebug` (con `flower`, `geometry`, `grow` y `bloom`).
 
 ## Publicar en GitHub Pages
 
