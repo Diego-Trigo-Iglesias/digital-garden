@@ -23,15 +23,6 @@ const PITCH_MAX = 0.42;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const ease = (x) => x * x * (3 - 2 * x);
-const pad3 = (n) => String(n).padStart(3, '0');
-
-function formatCount(n) {
-  try {
-    return new Intl.NumberFormat('es-ES').format(n);
-  } catch (err) {
-    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  }
-}
 
 function fail(err) {
   console.error(err);
@@ -113,17 +104,12 @@ try {
   let switching = false;
   let viewTween = null;
   let lastP = -1;
-  let lastFrameText = '';
   let lastPctText = '';
 
   // -------------------------------------------------------------------------
   // Interfaz
   // -------------------------------------------------------------------------
   const ui = {
-    frame: document.getElementById('frameOut'),
-    glyphs: document.getElementById('glyphOut'),
-    frameM: document.getElementById('frameOutM'),
-    glyphsM: document.getElementById('glyphOutM'),
     pct: document.getElementById('pctOut'),
     timeline: document.getElementById('timeline'),
     scrub: document.getElementById('scrub'),
@@ -137,9 +123,6 @@ try {
   const picker = document.getElementById('picker');
   const pickerButtons = new Map();
 
-  const glyphText = formatCount(geometry.count) + ' glyphs';
-  ui.glyphs.textContent = glyphText;
-  ui.glyphsM.textContent = glyphText;
   if (params.get('ui') === '0') document.body.classList.add('hud-off', 'clean-capture');
   if (window.matchMedia('(hover: none)').matches) {
     ui.hint.textContent = 'Desliza para girar · pellizca para acercar';
@@ -212,10 +195,9 @@ try {
     state.exposure = look.exposure;
     state.timeline = 0;
     lastP = -1;
-    lastFrameText = '';
     lastPctText = '';
     if (!reduceMotion) setPlaying(true);
-    syncReadout(0, 0, true);
+    syncReadout(0, true);
   }
 
   async function selectFlower(id) {
@@ -255,19 +237,12 @@ try {
   syncChrome();
 
   // -------------------------------------------------------------------------
-  // Lectura de frame / floración
+  // Lectura de la floración
   // -------------------------------------------------------------------------
   let scrubbing = false;
   let resumeAfterScrub = false;
 
-  function syncReadout(p, progressU, force) {
-    const frame = Math.min(TOTAL_FRAMES, Math.floor(p * TOTAL_FRAMES) + 1);
-    const frameText = 'frame ' + pad3(frame) + '/' + TOTAL_FRAMES;
-    if (force || frameText !== lastFrameText) {
-      lastFrameText = frameText;
-      ui.frame.textContent = frameText;
-      ui.frameM.textContent = frameText;
-    }
+  function syncReadout(progressU, force) {
     const pctText = Math.round(progressU * 100) + '%';
     if (force || pctText !== lastPctText) {
       lastPctText = pctText;
@@ -329,7 +304,7 @@ try {
     state.timeline = timelineFromProgress(u);
     lastP = u;
     ui.scrub.style.setProperty('--p', u.toFixed(4));
-    syncReadout(state.timeline, u, false);
+    syncReadout(u, false);
   });
 
   function endScrub() {
@@ -584,7 +559,7 @@ try {
     frameState.exposure = state.exposure;
     renderer.render(frameState);
 
-    syncReadout(p, progressU, false);
+    syncReadout(progressU, false);
 
     if (!ready) {
       ready = true;
