@@ -207,9 +207,9 @@ void main() {
     p.x += uSway * lever;
     p.z += uSway * 0.32 * lever * sin(uTime * 0.57 + p.y * 0.9);
 
-    float breathPush = (0.022 * uPulse + 0.008 * uBreath) * openK * isPetal;
+    float breathPush = (0.012 * uPulse + 0.008 * uBreath) * openK * isPetal;
     p += n * breathPush;
-    p.xz *= 1.0 + isPetal * 0.022 * uPulse * openK;
+    p.xz *= 1.0 + isPetal * 0.012 * uPulse * openK;
 
     float twist = (uSway * 0.35 + 0.05 * uBreath) * lever;
     float ct = cos(twist);
@@ -226,7 +226,7 @@ void main() {
   float sizeTwinkle = 0.88 + 0.12 * sin(uTime * (0.9 + fract(aSeed * 11.0)) + aSeed * 60.0);
   float size = aSize * sizeTwinkle;
   if (!ambient) {
-    size *= 1.0 + 0.04 * (1.0 - openK) + 0.035 * uPulse * openK * step(aPart, 0.5);
+    size *= 1.0 + 0.04 * (1.0 - openK) + 0.022 * uPulse * openK * step(aPart, 0.5);
     if (!earth) size *= mix(0.55, 1.0, growFade);
   }
   gl_PointSize = clamp(uPixelRatio * size * uSizeScale * (uCamDist / depth), 1.0, 42.0);
@@ -249,13 +249,13 @@ void main() {
     col = paletteRamp(uPetalDeep, uPetalMid, uPetalHot, uPetalPale, lum, hi, 0.34);
     col *= 0.72 + 0.36 * sv;
     col = mix(col, uSpark, accent * 0.6);
-    col *= 1.0 + 0.16 * uPulse * openK;
+    col *= 1.0 + 0.11 * uPulse * openK;
     localIntensity = 0.23 + 0.14 * sv + 0.22 * accent;
   } else if (aPart < 0.5) {
     col = paletteRamp(uAccentDeep, uAccentMid, uAccentHot, uAccentPale, lum, hi, 0.30);
     col *= 0.72 + 0.34 * sv;
     col = mix(col, uAccentPale, accent * 0.5);
-    col *= 1.0 + 0.12 * uPulse * openK;
+    col *= 1.0 + 0.09 * uPulse * openK;
     localIntensity = 0.44 + 0.18 * sv + 0.18 * accent;
   } else if (aPart < 0.85) {
     col = paletteRamp(uStemDeep, uStemMid, uStemHot, uStemPale, lum, hi, 0.20);

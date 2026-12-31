@@ -548,8 +548,10 @@ try {
       if (viewTween.t >= 1) viewTween = null;
     }
 
-    const beatPhase = (simTime * 1.4) % 1;
-    const pulse = Math.pow(1 - beatPhase, 3.2) * ((Math.floor(simTime * 1.4) % 2) === 0 ? 1 : 0.76);
+    // Smooth breathing pulse: a soft swell with zero slope at the start and
+    // end of each cycle, so the open flower never snaps from rest to a beat.
+    const beat = 0.5 - 0.5 * Math.cos(simTime * 0.9 * Math.PI * 2);
+    const pulse = beat * beat;
     const breath = 0.5 + 0.5 * Math.sin(simTime * 0.85);
     const motion = reduceMotion ? 0.25 : 1;
     const sway = (Math.sin(simTime * 0.55) * 0.085 + Math.sin(simTime * 0.21 + 1.0) * 0.04) * motion;
