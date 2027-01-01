@@ -1,6 +1,6 @@
 // Flower gallery: procedural, deterministic glyph sculptures.
 // - rose: the original Nylander-based rose (see roseGeometry.js)
-// - lily, sunflower, tulip, peony, daisy, poppy: built from shared petal / leaf / stem generators
+// - lily, sunflower, tulip, peony, daisy, poppy, gerbera: built from shared petal / leaf / stem generators
 //
 // Part codes are shared with the renderer shader thresholds:
 //   < 0.2 petals | < 0.5 center/accent | < 0.85 stem | < 1.8 leaves
@@ -82,6 +82,13 @@ export const PALETTES = {
     stem: [[0.004, 0.026, 0.012], [0.030, 0.26, 0.11], [0.16, 0.58, 0.22], [0.42, 0.84, 0.42]],
     leaf: [[0.004, 0.026, 0.010], [0.030, 0.26, 0.10], [0.15, 0.58, 0.20], [0.40, 0.84, 0.40]],
     spark: [1.00, 0.50, 0.24],
+  },
+  gerbera: {
+    petal: [[0.070, 0.004, 0.002], [0.50, 0.025, 0.005], [1.00, 0.16, 0.012], [1.00, 0.50, 0.14]],
+    accent: [[0.010, 0.005, 0.002], [0.055, 0.028, 0.008], [0.30, 0.15, 0.025], [0.95, 0.62, 0.16]],
+    stem: [[0.003, 0.030, 0.010], [0.026, 0.34, 0.10], [0.18, 0.82, 0.30], [0.55, 0.97, 0.55]],
+    leaf: [[0.003, 0.028, 0.012], [0.020, 0.32, 0.11], [0.14, 0.74, 0.27], [0.48, 0.93, 0.52]],
+    spark: [1.00, 0.56, 0.26],
   },
 };
 
@@ -194,6 +201,28 @@ const POPPY = {
     { y: -3.1, angle: Math.PI - 0.4, L: 1.12, W: 0.42, beta: 0.68, drop: 0.4, cup: 0.36, bend: -0.1, wave: 0.03, phase: 2.8, betaClosed: 1.14, closedL: 0.7, closedW: 0.78, uPow: 0.88, wPow: 0.68, ser: 0.14, serFreq: 6, count: 1450, delayBase: 0.12, size: 8.2 },
   ],
   floatY: 0.2,
+};
+
+const GERBERA = {
+  id: 'gerbera',
+  seed: 11300,
+  closed: { baseY: -0.02, height: 1.02, radius: 0.34, wrap: 0.82 },
+  whorls: [
+    // outer ring: long ray florets opening almost flat with a gentle droop
+    { petals: 24, offset: 0.0, phi0: 1.30, phi1: 1.84, L: 1.10, W: 0.172, uPow: 0.58, wPow: 0.76, taper: 0.02, cup: 0.22, curl: 0.08, r0: 0.15, y0: -0.02, budRadius: 0.34, wrap: 0.18, delay: 0.05, delayU: 0.20, size: 8.8, weight: 0.40 },
+    // middle ring: slightly shorter, staggered between the outer petals
+    { petals: 20, offset: Math.PI / 20, phi0: 1.14, phi1: 1.66, L: 0.97, W: 0.162, uPow: 0.60, wPow: 0.78, taper: 0.02, cup: 0.24, curl: 0.06, r0: 0.13, y0: 0.0, budRadius: 0.30, wrap: 0.16, delay: 0.17, delayU: 0.22, size: 8.5, weight: 0.34 },
+    // inner ring: short rising petals that frame the disc
+    { petals: 15, offset: 0.4, phi0: 0.96, phi1: 1.44, L: 0.82, W: 0.144, uPow: 0.62, wPow: 0.80, taper: 0.02, cup: 0.26, curl: 0.04, r0: 0.105, y0: 0.025, budRadius: 0.26, wrap: 0.14, delay: 0.29, delayU: 0.22, size: 8.2, weight: 0.26 },
+  ],
+  accent: { kind: 'disc', count: 4800, radius: 0.36, y: 0.03, dome: 0.16 },
+  stem: { count: 4300, base: 0.040, top: 0.028 },
+  leaves: [
+    { y: -3.12, angle: 0.22, L: 1.32, W: 0.64, beta: 0.32, drop: 0.55, cup: 0.42, bend: 0.06, wave: 0.03, phase: 0.9, betaClosed: 0.96, closedL: 0.64, closedW: 0.78, uPow: 0.72, wPow: 0.62, ser: 0.16, serFreq: 5, count: 1250, delayBase: 0.10, size: 8.6 },
+    { y: -2.94, angle: Math.PI - 0.28, L: 1.22, W: 0.58, beta: 0.36, drop: 0.58, cup: 0.42, bend: -0.06, wave: 0.03, phase: 2.6, betaClosed: 1.0, closedL: 0.62, closedW: 0.78, uPow: 0.72, wPow: 0.62, ser: 0.16, serFreq: 5, count: 1100, delayBase: 0.12, size: 8.4 },
+    { y: -3.42, angle: 1.25, L: 1.05, W: 0.52, beta: 0.42, drop: 0.52, cup: 0.40, bend: 0.04, wave: 0.028, phase: 4.2, betaClosed: 1.04, closedL: 0.6, closedW: 0.78, uPow: 0.74, wPow: 0.64, ser: 0.15, serFreq: 5, count: 900, delayBase: 0.08, size: 8.2 },
+  ],
+  floatY: 0.22,
 };
 
 // ---------------------------------------------------------------------------
@@ -576,6 +605,7 @@ const ICONS = {
   peony: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2c1.7 0 3.1 1.1 3.7 2.4 1.4-.5 3 .2 3.7 1.6.8 1.5.3 3.2-.8 4.2 1 .9 1.3 2.5.5 3.7-.9 1.3-2.6 1.5-3.9 1-1 1.2-2.9 1.4-4.2.4-1.3.8-3 .4-3.8-1-.7-1.2-.5-2.7.5-3.6-1.1-1-1.5-2.7-.7-4.2.8-1.4 2.3-2.1 3.7-1.6.6-1.3 1.9-2.4 3.3-2.9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.5 10.9c.8 1.3 1.6 1.9 2.5 1.9s1.7-.6 2.5-1.9M12 12.8v2.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   daisy: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2.6v4.2M12 17.2v4.2M2.6 12h4.2M17.2 12h4.2M5.4 5.4l3 3M15.6 15.6l3 3M18.6 5.4l-3 3M8.4 15.6l-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   poppy: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11.2c-1.5-3.6-5.6-5.6-8-3.4-2 1.9-.7 6 3 7.6-2.2 2.4-1.3 5.6 1.8 6 2.2.3 2.9-1.6 3.2-3.3.3 1.7 1 3.6 3.2 3.3 3.1-.4 4-3.6 1.8-6 3.7-1.6 5-5.7 3-7.6-2.4-2.2-6.5-.2-8 3.4z" fill="currentColor"/><circle cx="12" cy="11.4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  gerbera: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M12 2.8v4.4M12 16.8v4.4M2.8 12h4.4M16.8 12h4.4M5.5 5.5l3.1 3.1M15.4 15.4l3.1 3.1M18.5 5.5l-3.1 3.1M8.6 15.4l-3.1 3.1M8.2 3.6l1.5 4.3M15.8 20.4l-1.5-4.3M20.4 8.2l-4.3 1.5M3.6 15.8l4.3-1.5M20.4 15.8l-4.3-1.5M3.6 8.2l4.3 1.5M15.8 3.6l-1.5 4.3M8.2 20.4l1.5-4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
 };
 
 export const FLOWERS = [
@@ -649,6 +679,16 @@ export const FLOWERS = [
     render: { brightness: 0.56, bloomStrength: 0.24, exposure: 1.2 },
     theme: { pink: '#ff5a3c', hot: '#ff3b1f', pale: '#ffc9b8', a1: '#ff6d4d', a2: '#e33617', a3: '#b0220b', glow: 'rgba(255,59,31,.45)', glowSoft: 'rgba(255,59,31,.18)', onAccent: '#ffffff' },
   },
+  {
+    id: 'gerbera',
+    name: 'Gerbera',
+    kicker: 'gerbera',
+    icon: ICONS.gerbera,
+    palette: PALETTES.gerbera,
+    view: { targetY: -1.58, zoom: 0.9 },
+    render: { brightness: 0.54, bloomStrength: 0.24, exposure: 1.2 },
+    theme: { pink: '#ff8a3d', hot: '#ff6a1f', pale: '#ffe0c2', a1: '#ff9a4d', a2: '#f2611a', a3: '#c2430d', glow: 'rgba(255,106,31,.44)', glowSoft: 'rgba(255,106,31,.18)', onAccent: '#1d0c00' },
+  },
 ];
 
 export const DEFAULT_FLOWER_ID = FLOWERS[0].id;
@@ -668,6 +708,8 @@ export function buildFlowerGeometry(id, options = {}) {
       return buildPreset(DAISY, opts);
     case 'poppy':
       return buildPreset(POPPY, opts);
+    case 'gerbera':
+      return buildPreset(GERBERA, opts);
     case 'rose':
     default:
       return buildRoseGeometry({

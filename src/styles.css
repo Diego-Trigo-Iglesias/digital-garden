@@ -451,7 +451,7 @@ body.clean-capture .show-hud { display: none !important; }
 .err p { margin: 0; max-width: 46ch; color: var(--ink-dim); }
 
 /* ---------- Adaptación ---------- */
-@media (max-width: 1079px) {
+@media (max-width: 1439px) {
   .top {
     grid-template-columns: 1fr auto;
     row-gap: 10px;
@@ -459,7 +459,20 @@ body.clean-capture .show-hud { display: none !important; }
   }
   .brand { grid-column: 1; grid-row: 1; }
   .top-actions { grid-column: 2; grid-row: 1; }
-  .picker { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+  /* Eight flowers no longer fit beside the brand on laptops or phones: the
+     selector takes its own row and scrolls sideways instead of stacking. */
+  .picker {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .picker::-webkit-scrollbar { display: none; }
 }
 @media (max-width: 640px) {
   .top { row-gap: 8px; padding: calc(14px + env(safe-area-inset-top)) 16px 0; }
