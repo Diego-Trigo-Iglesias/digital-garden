@@ -23,6 +23,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      # Los hashes de geometría dependen de las funciones Math de V8: misma versión que en desarrollo.
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Tests
         run: npm test && npm run check
       - name: Configurar Pages
