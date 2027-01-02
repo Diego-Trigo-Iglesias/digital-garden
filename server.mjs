@@ -51,6 +51,7 @@ const server = http.createServer((req, res) => {
   } catch {
     return send(res, 400, 'Petición inválida');
   }
+  if (pathname.includes('\0')) return send(res, 400, 'Petición inválida'); // fs.stat lanza con un byte nulo
   if (pathname.endsWith('/')) pathname += 'index.html';
 
   const filePath = path.resolve(ROOT, '.' + pathname);

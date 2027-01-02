@@ -336,10 +336,8 @@ uniform vec2 uGrid;
 out vec4 outColor;
 
 void main() {
-  // gl_PointCoord starts at the lower-left; the atlas stores rows top-to-bottom.
-  vec2 pc = gl_PointCoord;
-  vec2 local = vec2(pc.x, 1.0 - pc.y);
-  local = local * 0.94 + 0.03;
+  // gl_PointCoord and the atlas both start at the top-left: no flip, or every letter is upside down.
+  vec2 local = gl_PointCoord * 0.94 + 0.03;
 
   float col = mod(vGlyph, uGrid.x);
   float row = floor(vGlyph / uGrid.x);

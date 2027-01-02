@@ -84,7 +84,7 @@ digital-garden/
 
 ## Parámetros de URL (depuración)
 
-`?flor=rose|lily|sunflower|tulip|peony|daisy|poppy|gerbera` elige la flor inicial. `?t=0.8` fija la línea de tiempo (0–1): `0.02` es la tierra, `0.44` el capullo formado y `0.86` la flor abierta. `pause=1` arranca pausado, `ui=0` oculta la interfaz, `glyphs=20000` cambia el número de glifos, `zoom`, `yaw`, `pitch` y `target` ajustan la cámara, `bs` y `ex` el bloom y la exposición y `debug=1` expone `window.__gardenDebug` (con `flower`, `geometry`, `grow` y `bloom`).
+`?flor=rose|lily|sunflower|tulip|peony|daisy|poppy|gerbera` elige la flor inicial. `?t=0.8` fija la línea de tiempo (0–1): `0.02` es la tierra, `0.44` el capullo formado y `0.86` la flor abierta. `pause=1` arranca pausado, `ui=0` oculta la interfaz, `glyphs=20000` cambia el número de glifos, `zoom`, `yaw`, `pitch` y `target` ajustan la cámara y `debug=1` expone `window.__gardenDebug` (con `flower`, `geometry`, `grow` y `bloom`).
 
 ## Tests
 

@@ -264,7 +264,7 @@ body.hud-off .hud button, body.hud-off .hud input { pointer-events: none; }
   transform: translateX(-50%);
   font-size: 10.5px;
   letter-spacing: 0.08em;
-  color: var(--ink-faint);
+  color: var(--ink-dim);
   white-space: nowrap;
   transition: opacity 0.4s ease, visibility 0s linear 0.4s;
 }
@@ -285,7 +285,7 @@ body.hud-off .hud button, body.hud-off .hud input { pointer-events: none; }
   text-align: center;
   white-space: normal;
 }
-.hint.is-touch span { display: block; margin-top: 1px; color: var(--ink-faint); }
+.hint.is-touch span { display: block; margin-top: 1px; color: var(--ink-dim); }
 body.has-interacted .hint { opacity: 0; visibility: hidden; transition: opacity 0.4s ease, visibility 0s linear 0.4s; }
 
 /* ---------- Dock de floración ---------- */

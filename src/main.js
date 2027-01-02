@@ -47,9 +47,9 @@ try {
   // -------------------------------------------------------------------------
   const atlas = createGlyphAtlas();
   const small = Math.min(innerWidth, innerHeight) < 620 || /Mobi|Android/i.test(navigator.userAgent);
-  const targetCount = params.has('glyphs')
-    ? Number(params.get('glyphs'))
-    : (small ? Math.round(DESKTOP_GLYPHS * 0.56) : DESKTOP_GLYPHS);
+  const defaultCount = small ? Math.round(DESKTOP_GLYPHS * 0.56) : DESKTOP_GLYPHS;
+  // Un enlace con ?glyphs=abc o =10000000 no debe dejar la escena en negro ni colgar la pestaña.
+  const targetCount = clamp(Math.round(Number(params.get('glyphs'))) || defaultCount, 1000, DESKTOP_GLYPHS * 2);
 
   const roseCfg = {};
   if (params.has('a')) roseCfg.A = Number(params.get('a'));
@@ -67,11 +67,11 @@ try {
   const loader = createGeometryLoader({ targetCount, glyphPool: atlas.pool, rose: roseCfg });
   let geometry = await loader.load(activeId);
 
-  const renderOptions = {};
-  if (params.has('bs')) renderOptions.bloomStrength = Number(params.get('bs'));
-  if (params.has('ex')) renderOptions.exposure = Number(params.get('ex'));
-  renderOptions.palette = activeModel.palette;
-  const renderer = new RoseRenderer(canvas, atlas, geometry, renderOptions);
+  const renderer = new RoseRenderer(canvas, atlas, geometry, { palette: activeModel.palette });
+  // shortcut: al recuperar el contexto WebGL se recarga la página (la flor vuelve a nacer);
+  // reconstruir los recursos de GPU en caliente solo merece la pena si se quiere conservar el estado.
+  canvas.addEventListener('webglcontextlost', (event) => event.preventDefault());
+  canvas.addEventListener('webglcontextrestored', () => location.reload());
 
   // -------------------------------------------------------------------------
   // Estado de la pieza
@@ -89,7 +89,6 @@ try {
 
   const initialLook = framingFor(activeModel);
   const state = {
-    time: 0,
     timeline: params.has('t') ? Number(params.get('t')) : (reduceMotion ? 0.9 : 0),
     playing: !params.has('pause') && !reduceMotion,
     autoRotate: !reduceMotion,
@@ -100,7 +99,6 @@ try {
     brightness: initialLook.brightness,
     bloomStrength: initialLook.bloomStrength,
     exposure: initialLook.exposure,
-    frames: 0,
   };
 
   // Frame-to-frame state shared by the gallery, the readout and the orbit.
@@ -262,6 +260,7 @@ try {
     if (force || pctText !== lastPctText) {
       lastPctText = pctText;
       ui.pct.textContent = pctText;
+      ui.timeline.setAttribute('aria-valuetext', pctText);
     }
     if (!scrubbing && Math.abs(progressU - lastP) > 0.0003) {
       lastP = progressU;
@@ -358,6 +357,7 @@ try {
     viewTween = {
       t: 0,
       from: { yaw: state.userYaw, pitch: state.userPitch, zoom: state.zoom },
+      toZoom: framingFor(activeModel).zoom,
     };
   }
 
@@ -440,10 +440,10 @@ try {
       if (tag === 'BUTTON' || tag === 'INPUT') return;
       event.preventDefault();
       togglePlay();
-    } else if (event.code === 'ArrowLeft' && tag !== 'INPUT') {
+    } else if (event.code === 'ArrowLeft') {
       event.preventDefault();
       nudge(-3 / TOTAL_FRAMES);
-    } else if (event.code === 'ArrowRight' && tag !== 'INPUT') {
+    } else if (event.code === 'ArrowRight') {
       event.preventDefault();
       nudge(3 / TOTAL_FRAMES);
     } else if (event.code === 'KeyR') {
@@ -477,7 +477,7 @@ try {
     let dpr = Math.min(devicePixelRatio || 1, 2);
     const maxPixels = 2.6e6;
     if (cssW * cssH * dpr * dpr > maxPixels) dpr = Math.sqrt(maxPixels / (cssW * cssH));
-    dpr = Math.max(1, dpr);
+    dpr = Math.max(0.6, dpr); // con 1 como suelo, el tope de píxeles no actuaba en 4K
     renderer.resize(cssW, cssH, dpr);
     measureBands();
   }
@@ -509,9 +509,6 @@ try {
   // Bucle principal
   // -------------------------------------------------------------------------
   let last = performance.now();
-  let frames = 0;
-  let fpsT = 0;
-  let fps = 60;
   let simTime = 0;
   let ready = false;
 
@@ -538,8 +535,7 @@ try {
   function frame(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
     last = now;
-    simTime += dt;
-    state.frames = frames;
+    if (!reduceMotion) simTime += dt; // con movimiento reducido la flor queda quieta de verdad
 
     if (state.playing) {
       state.timeline += dt / SCENE_DURATION;
@@ -558,7 +554,7 @@ try {
       const k = ease(viewTween.t);
       state.userYaw = viewTween.from.yaw * (1 - k);
       state.userPitch = viewTween.from.pitch * (1 - k);
-      state.zoom = viewTween.from.zoom + (1 - viewTween.from.zoom) * k;
+      state.zoom = viewTween.from.zoom + (viewTween.toZoom - viewTween.from.zoom) * k;
       if (viewTween.t >= 1) viewTween = null;
     }
 
@@ -567,8 +563,7 @@ try {
     const beat = 0.5 - 0.5 * Math.cos(simTime * 0.9 * Math.PI * 2);
     const pulse = beat * beat;
     const breath = 0.5 + 0.5 * Math.sin(simTime * 0.85);
-    const motion = reduceMotion ? 0.25 : 1;
-    const sway = (Math.sin(simTime * 0.55) * 0.085 + Math.sin(simTime * 0.21 + 1.0) * 0.04) * motion;
+    const sway = Math.sin(simTime * 0.55) * 0.085 + Math.sin(simTime * 0.21 + 1.0) * 0.04;
 
     const idleYaw = state.autoRotate ? Math.sin(simTime * 0.22) * 0.26 : 0;
     const pitch = BASE_PITCH + state.userPitch;
@@ -583,7 +578,7 @@ try {
     frameState.bloom = bloom;
     frameState.grow = growU;
     frameState.presence = presence;
-    frameState.pulse = pulse * (reduceMotion ? 0.5 : 1);
+    frameState.pulse = pulse;
     frameState.breath = breath;
     frameState.sway = sway;
     frameState.brightness = state.brightness;
@@ -605,19 +600,10 @@ try {
       requestAnimationFrame(measureBands);
     }
 
-    frames++;
-    fpsT += dt;
-    if (fpsT >= 0.5) {
-      fps = frames / fpsT;
-      frames = 0;
-      fpsT = 0;
-    }
-
     if (params.has('debug')) {
       window.__gardenDebug = {
         state,
         renderer,
-        fps,
         flower: activeId,
         get geometry() { return geometry; },
         get grow() { return growU; },
